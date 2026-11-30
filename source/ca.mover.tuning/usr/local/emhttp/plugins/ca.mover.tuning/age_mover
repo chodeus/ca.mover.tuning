@@ -2601,8 +2601,8 @@ not_moved() {
     fi
 }
 
-# whether file $2 is a copy of file $1 as rsync --archive leaves one: same size and mtime
-same_copy() { [ "$(stat -c '%s %Y' "$1" 2>/dev/null)" = "$(stat -c '%s %Y' "$2" 2>/dev/null)" ]; }
+# whether file $2 is a copy of file $1 as rsync --archive leaves one: same size and mtime, and no link, whose own may match
+same_copy() { [ -f "$2" ] && [ ! -L "$2" ] && [ "$(stat -c '%s %Y' "$1" 2>/dev/null)" = "$(stat -c '%s %Y' "$2" 2>/dev/null)" ]; }
 
 # the names of the row (SYNCED_FILES_ARR) whose place on the destination holds a different file, in DIFFERS; GONE counts the
 # names gone from the source

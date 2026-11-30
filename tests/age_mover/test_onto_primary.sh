@@ -260,6 +260,24 @@ for case in 'move from secondary|rsync' 'sync from secondary|rsync' 'sync from s
     counter MOVEDFILES 0
 done
 
+# a link's own size is its target's length, and touch -h sets its date: here both match the source's
+for action in 'move from secondary' 'sync from secondary'; do
+    start "a $action keeps a link at the name on the primary whose own size and date match the source"
+    mkdir -p /mnt/disk1/sh/p /mnt/cache/sh/p
+    printf '%019d' 0 >/mnt/disk1/sh/p/f.txt
+    printf 'other\n' >/mnt/cache/sh/o.txt
+    ln -s /mnt/cache/sh/o.txt /mnt/cache/sh/p/f.txt
+    touch -h -r /mnt/disk1/sh/p/f.txt /mnt/cache/sh/p/f.txt
+    check "the link's own size and date are the source's" "$(stat -c '%s %Y' /mnt/disk1/sh/p/f.txt)" "$(stat -c '%s %Y' /mnt/cache/sh/p/f.txt)"
+    row "$action" f sh/p/f.txt | list
+    run_moves
+    holds disk1 sh sh/p sh/p/f.txt
+    check "the link stays" /mnt/cache/sh/o.txt "$(readlink /mnt/cache/sh/p/f.txt)"
+    check "its target keeps its content" other "$(cat /mnt/cache/sh/o.txt)"
+    log_has 'Left where it is: "/mnt/disk1/sh/p/f.txt" differs from the file already at "/mnt/cache/sh/p/f.txt"'
+    counter MOVEDFILES 0
+done
+
 # each step that fails leaves the file on the source, no temporary name on the primary, and its error in the log
 for step in stat copy temp link; do
     start "a $step that fails leaves the file on the source"
