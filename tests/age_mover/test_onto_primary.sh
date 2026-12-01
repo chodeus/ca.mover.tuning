@@ -369,6 +369,23 @@ for f in 'move from secondary:disk1:cache' 'move from primary:cache:user0'; do
     done
 done
 
+for mode in no yes; do
+    start "Unraid's move (staged$([ $mode = yes ] && echo ', test mode')) leaves a file whose copy is already on the primary, which is synced, and counts it as not moved" \
+        movefilesTool move synchronizeCache yes testmode $mode
+    mk other sh/p/f.txt
+    mkdir -p /mnt/cache/sh/p
+    cp -a /mnt/other/sh/p/f.txt /mnt/cache/sh/p/f.txt
+    i=$(stat -c %i /mnt/other/sh/p/f.txt)
+    { row 'move unattended to primary' f sh/p/f.txt; row 'sync unattended to secondary' f sh/p/f.txt '' "$i"; } | list
+    run_moves
+    holds other sh sh/p sh/p/f.txt
+    if [ $mode = yes ]; then array_is; else array_is sh sh/p sh/p/f.txt; fi
+    log_lacks 'Not syncing'
+    counter MOVEDFILES 0
+    counter NOTMOVEDFILES 1
+    counter TOOLERRORFILES 0
+done
+
 start "folders whose mode, owner or date cannot be set leave the file moved, with the error counted"
 mk disk1 sh/p/f.txt
 row 'move from secondary' f sh/p/f.txt | list
@@ -470,9 +487,9 @@ holds other sh sh/x sh/x/f.txt
 cache_is sh sh/x sh/x/f.txt
 array_is sh sh/x sh/x/f.txt
 log_lacks 'Not syncing'
-counter MOVEDFILES 1
-counter TOOLERRORFILES 1
-counter NOTMOVEDFILES 0
+counter MOVEDFILES 0
+counter TOOLERRORFILES 0
+counter NOTMOVEDFILES 1
 rm -f "$T/bin/rsync"
 hash -r
 # the planner gives both rows of a chain the unattended file's inode
@@ -482,8 +499,7 @@ run_moves
 check "the source is gone" no "$([ -e /mnt/other/sh/x/f.txt ] && echo yes || echo no)"
 cache_is sh sh/x sh/x/f.txt
 array_is sh sh/x sh/x/f.txt
-# one more over the first run's
-counter MOVEDFILES 2
+counter MOVEDFILES 1
 
 # the stand-in changes the group's file after the check that let a.txt go, before its removal
 start "a staged link group changed after one name left the source is synced as it was copied, and the changed name stays" synchronizeCache yes
@@ -498,7 +514,9 @@ cache_is sh sh/x sh/x/a.txt sh/x/b.txt
 array_is sh sh/x sh/x/a.txt sh/x/b.txt
 check "the secondary has the group as copied" "x x" "$(cat /mnt/user0/sh/x/a.txt /mnt/user0/sh/x/b.txt | paste -sd' ')"
 log_lacks 'Not syncing'
-counter TOOLERRORFILES 2
+counter MOVEDFILES 1
+counter NOTMOVEDFILES 1
+counter TOOLERRORFILES 0
 
 start "a staged link group with a name its source could not remove is synced all the same, and the next run takes that name" synchronizeCache yes
 mk other sh/x/a.txt
@@ -512,8 +530,9 @@ array_is sh sh/x sh/x/a.txt sh/x/b.txt
 links 2 sh/x/a.txt
 log_has 'Still on the source after the move: "/mnt/other/sh/x/b.txt"'
 log_lacks 'Not syncing'
-counter MOVEDFILES 2
-counter TOOLERRORFILES 2
+counter MOVEDFILES 1
+counter NOTMOVEDFILES 1
+counter TOOLERRORFILES 0
 rm -f "$T/bin/rm"
 hash -r
 i=$(stat -c %i /mnt/other/sh/x/b.txt)
@@ -523,7 +542,7 @@ check "b.txt is gone from the source" no "$([ -e /mnt/other/sh/x/b.txt ] && echo
 array_is sh sh/x sh/x/a.txt sh/x/b.txt
 links 2 sh/x/a.txt
 # one more over the first run's
-counter MOVEDFILES 3
+counter MOVEDFILES 2
 
 start "a staged move whose copy was written on the primary while its source changed is not synced, and both stay" synchronizeCache yes
 mk other sh/x/f.txt

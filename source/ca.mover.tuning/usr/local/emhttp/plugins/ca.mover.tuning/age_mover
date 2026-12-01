@@ -3282,6 +3282,8 @@ processTheMoves() {
     local -A STAGED_VANISHED=()
     local -A STAGED_INUSE=()
     local -A STAGED_KEPT=()
+    # names a staged move left on the unattended storage though their copy is on the primary, by chain_key|name
+    local -A STAGED_STAYED=()
     local -A SWEPT_DIRS=()
     local -A INSTALLED=()
     local -a noted=()
@@ -3597,10 +3599,13 @@ processTheMoves() {
                     if byUnraidMove && [ "$FILETYPE" = "f" ] && { [ -e "$DESTINATION/$rel" ] || [ -L "$DESTINATION/$rel" ] ||
                         [ -n "${TEST_THERE[$DESTINATION/$rel]}" ]; }; then
                         arrived=$((arrived - 1)) stayed=$((stayed + 1))
+                        [ "$STAGE_ROW" = 0 ] || STAGED_STAYED[$chain_key|$rel]=1
                         mvlogger "TEST MODE: Would stay on the source, as Unraid's move does not replace $(qp "$DESTINATION/$rel"): $(qp "$SOURCE/$rel")"
                         continue
                     fi
                     TEST_THERE[$DESTINATION/$rel]=$([ "$FILETYPE" = f ] && stat -c '%s %Y' -- "$SOURCE/$rel" 2>/dev/null || echo "$FILETYPE")
+                    # synced, but its staged move would leave it on the unattended storage: not moved
+                    [ -z "${STAGED_STAYED[$chain_key|$rel]}" ] || arrived=$((arrived - 1))
                     [[ "$ACTION" =~ "move" ]] || continue
                     f=${f//\/.\//\/}
                     [ "$FILETYPE" = "f" ] || { byUnraidMove && would_rmdir "$f"; } && TEST_GONE[$f]=1
@@ -3609,7 +3614,7 @@ processTheMoves() {
 
             # a dry run counts every present name of a row it did not leave as done; a real run counts only verified arrivals
             tool_error=0
-            # a staged move's error is its sync row's: the sync mark waits, and a later run checks the copies again
+            # a staged move's rsync error is its sync row's: the sync mark waits, and a later run checks the copies again
             [ "$ACTION" != "sync unattended to secondary" ] || [ -z "${STAGED_ERROR[$chain_key]}" ] || tool_error=1
             # names no longer waiting on the source: arrived, or already gone before their turn
             left=$((arrived + vanished))
@@ -3645,10 +3650,13 @@ processTheMoves() {
                         else
                             said=$(move_tool_said "$SOURCE/$rel" "$rel")
                             stayed=$((stayed + still))
+                            [ "$still" = 0 ] || [ "$STAGE_ROW" = 0 ] || STAGED_STAYED[$chain_key|$rel]=1
                         fi
                         mvlogger "$reason: $(qp "$SOURCE/$rel")${said:+ ($said)}"
                         continue
                     fi
+                    # synced, but its staged move left it on the unattended storage: not moved, nor recorded
+                    [ -z "${STAGED_STAYED[$chain_key|$rel]}" ] || continue
                     arrived=$((arrived + 1))
                     noted+=("$rel")
                 done
@@ -3679,9 +3687,9 @@ processTheMoves() {
             fi
 
             # a staged move that put every name on the primary lets its sync row proceed, even with a name still on the
-            # source, as a removed one would go unsynced otherwise; an error goes to the sync row, and names gone say so
+            # source (a removed one would go unsynced otherwise); that row takes its rsync error and counts stayed and gone apart
             [ "$STAGE_ROW" = 1 ] && [ $((arrived + stayed)) -gt 0 ] && [ $((arrived + stayed + vanished)) = "$names" ] && STAGED_OK[$chain_key]=1
-            [ "$STAGE_ROW" = 1 ] && { [ "$tool_error" = 1 ] || [ "$stayed" -gt 0 ]; } && STAGED_ERROR[$chain_key]=1
+            [ "$STAGE_ROW" = 1 ] && [ "$tool_error" = 1 ] && STAGED_ERROR[$chain_key]=1
             [ "$STAGE_ROW" = 1 ] && [ "${vanished:-0}" -gt 0 ] && STAGED_VANISHED[$chain_key]=$vanished
 
             # Clean parent folder of files if empty

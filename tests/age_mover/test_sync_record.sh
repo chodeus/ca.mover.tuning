@@ -318,6 +318,23 @@ cache_is sh sh/s.txt
 array_is sh sh/o.txt sh/s.txt
 recorded user0/sh/s.txt
 
+# the stand-in changes the group's file once a.txt has left the source, so b.txt stays with no error
+begin "a staged link group records the name that left the unattended storage, not the one that changed and stayed" synchronizeCache yes
+mk other sh/a.txt
+ln /mnt/other/sh/a.txt /mnt/other/sh/b.txt
+mkdir -p "$T/record" "$T/bin"
+printf '#!/bin/bash\ncase " $* " in *" /mnt/other/sh/a.txt "*) printf "more\\n" >>/mnt/other/sh/b.txt ;; esac\nexec /bin/rm "$@"\n' >"$T/bin/rm"
+chmod 755 "$T/bin/rm"
+for r in 'move unattended to primary' 'sync unattended to secondary'; do row "$r" f sh/a.txt; row "$r" f sh/b.txt; done | list
+SYNC_RECORD_OK=yes
+PATH="$T/bin:$PATH" run_moves
+rm -rf "$T/bin"
+hash -r
+holds other sh sh/b.txt
+array_is sh sh/a.txt sh/b.txt
+recorded user0/sh/a.txt
+counter NOTMOVEDFILES 1
+
 begin "test mode records none of its own syncs" synchronizeCache yes testmode yes
 mk cache sh/t.txt
 plan sh/t.txt
