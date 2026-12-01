@@ -56,6 +56,9 @@ MOVERTUNING_DEFAULT_CFGFILE="/usr/local/emhttp/plugins/ca.mover.tuning/default.c
 # one line per copy the sync made: "size|mtime|ctime|storage/share/path", as stat saw the copy on the secondary storage;
 # never in a log folder: debug_mover packs the files there
 SYNC_RECORD="/tmp/ca.mover.tuning-sync/sync.record"
+# the record's copy, restored after a restart; outside config/, whose every version Unraid Connect's flash backup keeps;
+# the plg's remove step mirrors both paths
+SYNC_RECORD_FLASH="/boot/ca.mover.tuning/sync.record.gz"
 # a record line less its first three fields is its key, storage/share/path
 SYNC_RECORD_KEY="^([^|]*[|]){3}"
 SYNC_RECORD_OK=""
@@ -2051,10 +2054,70 @@ syncRecordLoad() {
         # the temporary records (mktemp's six characters) of a merge a stop cut short
         rm -f -- "$SYNC_RECORD".??????
         # a record that is there but not a file is never read as an empty one
-        { [ ! -e "$SYNC_RECORD" ] || [ -f "$SYNC_RECORD" ]; } && syncRecordMerge && return
+        { [ ! -e "$SYNC_RECORD" ] || [ -f "$SYNC_RECORD" ]; } && syncRecordRestore && syncRecordMerge && return
     fi
     SYNC_RECORD_OK=no
     mvlogger "Warning: cannot read or update the sync record $(qp "$SYNC_RECORD"): this run does not use it to pick files, and records nothing"
+}
+
+# no record in RAM (after a restart): the one its copy on the flash drive holds, dated as the copy; a copy that does not
+# decompress is set aside, or removed when it cannot be, and test mode leaves it
+syncRecordRestore() {
+    local tmp aside
+    [ ! -e "$SYNC_RECORD" ] && [ -f "$SYNC_RECORD_FLASH" ] || return 0
+    # a copy that tests clean is never set aside, even when RAM cannot take it
+    if ! gzip -tq -- "$SYNC_RECORD_FLASH" 2>/dev/null; then
+        aside="test mode leaves it there"
+        if [ "$TESTMODE" != yes ]; then
+            aside="set aside as $(qp "$SYNC_RECORD_FLASH.bad")"
+            mv -fT -- "$SYNC_RECORD_FLASH" "$SYNC_RECORD_FLASH.bad" 2>/dev/null ||
+                { rm -f -- "$SYNC_RECORD_FLASH" 2>/dev/null && aside="removed: it cannot be set aside"; } ||
+                aside="it cannot be set aside or removed"
+        fi
+        mvlogger "Warning: the sync record's copy $(qp "$SYNC_RECORD_FLASH") does not decompress ($aside): this run starts with no record, so every file to synchronize is checked once"
+        return 0
+    fi
+    tmp=$(mktemp "$SYNC_RECORD.XXXXXX") || return 1
+    gzip -dc -- "$SYNC_RECORD_FLASH" 2>/dev/null >"$tmp" && touch -r "$SYNC_RECORD_FLASH" -- "$tmp" &&
+        mv -f -- "$tmp" "$SYNC_RECORD" && return
+    rm -f -- "$tmp"
+    return 1
+}
+
+# copies the record to the flash drive (never in test mode) when it has no copy there, or changed since a copy about a
+# day old; an empty record has none
+syncRecordSave() {
+    local tmp=$SYNC_RECORD_FLASH.tmp mtime
+    [ "$TESTMODE" != yes ] && [ -f "$SYNC_RECORD" ] || return 0
+    [ -s "$SYNC_RECORD" ] || { syncRecordDrop; return 0; }
+    if [ -f "$SYNC_RECORD_FLASH" ] && mtime=$(stat -c %Y -- "$SYNC_RECORD_FLASH" 2>/dev/null); then
+        # dated by its run's start, so a daily run can renew it daily; one dated in the future (the clock went back) at once
+        ((mtime > START_TIME)) || { [ "$SYNC_RECORD" -nt "$SYNC_RECORD_FLASH" ] && ((START_TIME - mtime >= 82800)); } ||
+            return 0
+    fi
+    if { [ -d "${SYNC_RECORD_FLASH%/*}" ] || mkdir -- "${SYNC_RECORD_FLASH%/*}" 2>/dev/null; } &&
+        gzip -c -- "$SYNC_RECORD" 2>/dev/null >"$tmp" && mv -fT -- "$tmp" "$SYNC_RECORD_FLASH" 2>/dev/null; then
+        # the flash drive keeps dates to 2 s: the record takes its copy's, so only a later change is newer
+        touch -d "@$START_TIME" -- "$SYNC_RECORD_FLASH" 2>/dev/null
+        touch -r "$SYNC_RECORD_FLASH" -- "$SYNC_RECORD"
+        return
+    fi
+    rm -f -- "$tmp"
+    mvlogger "Warning: cannot copy the sync record to $(qp "$SYNC_RECORD_FLASH"): the next run with something to move or synchronize tries again"
+}
+
+# before a run moves a file, whose record lines it drops: its copy on the flash drive still holds them
+syncRecordUnsave() {
+    [ "$TESTMODE" != yes ] || return 0
+    awk -F'|' 'FNR > 1 && $11 ~ /^move / && $14 == "f" { found = 1; exit } END { exit !found }' "$MOVER_ACTIONLIST" &&
+        syncRecordDrop
+}
+
+# removes the record's copy on the flash drive, which holds lines the record dropped
+syncRecordDrop() {
+    [ -f "$SYNC_RECORD_FLASH" ] || return 0
+    rm -f -- "$SYNC_RECORD_FLASH" 2>/dev/null && return
+    mvlogger "Warning: cannot remove the sync record's copy $(qp "$SYNC_RECORD_FLASH"): until a later run removes or renews it, a restart brings back the records of files moved since"
 }
 
 # applies the changes file ("+" and a record line, or "-" and a key; a key's last line wins) to the record, through a temporary file
@@ -2064,14 +2127,19 @@ syncRecordMerge() {
     [ -f "$changes" ] || return 1
     [ -e "$record" ] || record=/dev/null
     tmp=$(mktemp "$SYNC_RECORD.XXXXXX") || return 1
-    if ! awk -v KEY="$SYNC_RECORD_KEY" '
+    awk -v KEY="$SYNC_RECORD_KEY" '
         function key(l) { sub(KEY, "", l); return l }
         FILENAME == ARGV[1] { k = substr($0, 2); if ($0 ~ /^[+]/) { line[key(k)] = k } else line[k] = ""; next }
-        !(key($0) in line)
-        END { for (k in line) if (line[k] != "") print line[k] }' "$changes" "$record" >"$tmp" || ! mv -f "$tmp" "$SYNC_RECORD"; then
-        rm -f "$tmp"
-        return 1
-    fi
+        { k = key($0) }
+        !(k in line) || line[k] == $0 { print; delete line[k]; next }
+        { changed = 1 }
+        END { for (k in line) if (line[k] != "") { print line[k]; changed = 1 }; exit changed ? 0 : 3 }' "$changes" "$record" >"$tmp"
+    case $? in
+    0) mv -f "$tmp" "$SYNC_RECORD" || { rm -f "$tmp"; return 1; } ;;
+    # no line changed: the record keeps its date, which syncRecordSave reads as its last change
+    3) rm -f "$tmp" ;;
+    *) rm -f "$tmp"; return 1 ;;
+    esac
     rm -f "$changes"
 }
 
@@ -3306,6 +3374,7 @@ processTheMoves() {
     if [ "$TESTMODE" = "yes" ]; then
         mvlogger "Warning: Test Mode: yes, the mover only logs its moves and syncs; the before and after scripts still run"
     fi
+    syncRecordUnsave
 
     # Loop through each line in the action list (except those where action is keep), starting by cache and then array
     # the action is field 11: matching the whole row would let a filename holding this text join the pass
@@ -3900,6 +3969,8 @@ processTheMoves() {
     fi
     if [ "$SYNC_RECORD_OK" = yes ] && ! syncRecordMerge; then
         mvlogger "Warning: cannot update the sync record $(qp "$SYNC_RECORD"): the next run tries again"
+    elif [ "$SYNC_RECORD_OK" = yes ]; then
+        syncRecordSave
     fi
 
     if [ "$TESTMODE" != "yes" ] && [ ! -e $SOFTSTOPFILE ] && [ "$SYNCFAILED" = 0 ] &&
