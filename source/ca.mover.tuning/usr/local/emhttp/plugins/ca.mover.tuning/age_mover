@@ -1335,18 +1335,20 @@ scriptLabel() {
     echo "$file"
 }
 
-# removes the temporary copies of installLink that an earlier run left and a share's find put in STALE_TEMPS; test mode
-# names them
+# removes the temporary copies of installLink that an earlier run left and a share's find put in STALE_TEMPS
 removeStaleTemps() {
     local f
-    [ ! -s "$STALE_TEMPS" ] || while IFS= read -r -d '' f; do
-        if [ "$TESTMODE" = yes ]; then
-            mvlogger "TEST MODE: Would remove $(qp "$f"), a temporary copy an earlier run left"
-        else
-            logged rm -f -- "$f" && mvlogger "Removed $(qp "$f"), a temporary copy an earlier run left"
-        fi
-    done <"$STALE_TEMPS"
+    [ ! -s "$STALE_TEMPS" ] || while IFS= read -r -d '' f; do removeStaleTemp "$f"; done <"$STALE_TEMPS"
     rm -f -- "$STALE_TEMPS"
+}
+
+# removes temporary copy $1 of installLink that an earlier run left; test mode names it
+removeStaleTemp() {
+    if [ "$TESTMODE" = yes ]; then
+        mvlogger "TEST MODE: Would remove $(qp "$1"), a temporary copy an earlier run left"
+    else
+        logged rm -f -- "$1" && mvlogger "Removed $(qp "$1"), a temporary copy an earlier run left"
+    fi
 }
 
 # prints 1 when the list holds modified times, as it does unless the CTIME or ATIME setting in force is on
@@ -2745,6 +2747,7 @@ presentHeld() {
 installLink() {
     local d=$DESTINATION/${1%/*} dev install_tmp err
     [ -d "$d" ] || installMkdir "${1%/*}" || return 1
+    installSweep "$d"
     dev=$(stat -L -c %d -- "$d" 2>&1) || { mvlogger "$dev"; return 1; }
     if [ -z "${tmp_of[$dev]+x}" ]; then
         tmp_of[$dev]=""
@@ -2766,6 +2769,17 @@ installLink() {
 
 # installLink's temporary name with tail $1 (mktemp's or a pattern's), which installStop and the planner also match
 installTmpName() { printf '.ca.mover.tuning.%s' "$1"; }
+
+# removes the temporary copies an earlier run left in folder $1, once a run and before this run makes one there: a
+# cache:prefer or cache:only share's find does not walk the primary it moves onto
+installSweep() {
+    local f
+    [ -z "${SWEPT_DIRS[$1]}" ] || return 0
+    SWEPT_DIRS[$1]=1
+    for f in "$1"/$(installTmpName '??????'); do
+        [ ! -f "$f" ] || [ -L "$f" ] || removeStaleTemp "$f"
+    done
+}
 
 # makes folder $1 of the share on the primary, each missing level with its source folder's owner and mode at once, as
 # rsync does: a stop before the closing folder pass leaves them so
@@ -3215,6 +3229,7 @@ processTheMoves() {
     local -A STAGED_VANISHED=()
     local -A STAGED_INUSE=()
     local -A STAGED_KEPT=()
+    local -A SWEPT_DIRS=()
     local -a noted=()
     local -A TOP_SEEN=()
     local -a TOP_FOLDERS=()
