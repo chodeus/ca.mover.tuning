@@ -381,17 +381,22 @@ done
 
 # a cache:prefer share's find walks only the secondary, so the move itself clears the folders it lands in
 start "a move onto the primary removes a temporary copy an earlier run left in its folder, and nothing else"
-mk disk1 sh/p/f.txt sh/p/g.txt
+mk disk1 sh/p/f.txt sh/p/g.txt sh/q/h.txt
 mk cache sh/o.txt sh/p/.ca.mover.tuning.Ab12C
 printf 'part\n' >/mnt/cache/sh/p/.ca.mover.tuning.Ab12Cd
 ln -s /mnt/cache/sh/o.txt /mnt/cache/sh/p/.ca.mover.tuning.Xy34Zw
-{ row 'move from secondary' f sh/p/f.txt && row 'move from secondary' f sh/p/g.txt; } | list
+mkdir /mnt/cache/sh/p/.ca.mover.tuning.Fo12Ld
+{
+    row 'move from secondary' f sh/p/f.txt && row 'move from secondary' f sh/p/g.txt &&
+        row 'move from secondary' f sh/q/h.txt
+} | list
 run_moves
-cache_is sh sh/o.txt sh/p sh/p/f.txt sh/p/g.txt sh/p/.ca.mover.tuning.Ab12C sh/p/.ca.mover.tuning.Xy34Zw
+cache_is sh sh/o.txt sh/p sh/p/f.txt sh/p/g.txt sh/p/.ca.mover.tuning.Ab12C sh/p/.ca.mover.tuning.Xy34Zw \
+    sh/p/.ca.mover.tuning.Fo12Ld sh/q sh/q/h.txt
 check "the link's target keeps its content" x "$(cat /mnt/cache/sh/o.txt)"
 log_count 1 'a temporary copy an earlier run left'
 log_has 'Removed "/mnt/cache/sh/p/.ca.mover.tuning.Ab12Cd", a temporary copy an earlier run left'
-counter MOVEDFILES 2
+counter MOVEDFILES 3
 
 # last: the run's copy watcher outlives a stopped run here, as the test shell stands in for the run's pid. The stand-in's
 # helper renames itself, or copyPids would hold it as the copy; its sleep must not hold logged's pipe open
