@@ -120,6 +120,53 @@ counter VANISHEDFILES 1
 counter NOTMOVEDFILES 0
 counter SYNCFAILED 0
 
+start "test mode counts a name gone before the transfer as gone, as a real run does" testmode yes
+mk disk1 sh/p/a.txt sh/p/v.txt
+{ row 'move from secondary' f sh/p/a.txt; row 'move from secondary' f sh/p/v.txt; } | list
+rm /mnt/disk1/sh/p/v.txt
+run_moves
+holds disk1 sh sh/p sh/p/a.txt
+log_has 'TEST MODE: Gone from the source before its turn: "/mnt/disk1/sh/p/v.txt"'
+counter MOVEDFILES 1
+counter MOVEDSIZE 2
+counter VANISHEDFILES 1
+counter NOTMOVEDFILES 0
+
+for mode in no yes; do
+    start "a hardlink group onto the primary$([ $mode = yes ] && echo ', in test mode,') is left whole when a name is no longer a hardlink of the others" \
+        movefilesTool rsync testmode $mode
+    mk disk1 sh/p/a.txt
+    mkdir -p /mnt/disk1/sh/q
+    ln /mnt/disk1/sh/p/a.txt /mnt/disk1/sh/q/b.txt
+    { row 'move from secondary' f sh/p/a.txt; row 'move from secondary' f sh/q/b.txt; } | list
+    # another writer replaces b, since the plan, with a different file of the same size
+    printf 'y\n' >/mnt/disk1/sh/q/b.new
+    touch -d '2020-01-01' /mnt/disk1/sh/q/b.new
+    mv /mnt/disk1/sh/q/b.new /mnt/disk1/sh/q/b.txt
+    run_moves
+    cache_is
+    holds disk1 sh sh/p sh/p/a.txt sh/q sh/q/b.txt
+    check "the replaced name keeps its content" y "$(cat /mnt/disk1/sh/q/b.txt)"
+    log_has 'Left where they are, as they are no longer hardlinks of one file: "/mnt/disk1/./sh/p/a.txt" "/mnt/disk1/./sh/q/b.txt"'
+    counter MOVEDFILES 0
+    counter NOTMOVEDFILES 2
+done
+
+# rsync --hard-links and Unraid's move read the group as they run
+for f in 'move from primary:rsync:cache:user0' 'move from secondary:move:disk1:cache'; do
+    IFS=: read -r action tool from to <<<"$f"
+    start "a hardlink group that $tool carries ($action) moves when a name is no longer a hardlink of the others" \
+        movefilesTool "$tool"
+    mk "$from" sh/p/a.txt
+    ln "/mnt/$from/sh/p/a.txt" "/mnt/$from/sh/p/b.txt"
+    { row "$action" f sh/p/a.txt; row "$action" f sh/p/b.txt; } | list
+    printf 'y\n' >"/mnt/$from/sh/p/b.new"
+    mv "/mnt/$from/sh/p/b.new" "/mnt/$from/sh/p/b.txt"
+    run_moves
+    log_lacks 'no longer hardlinks'
+    check "each name lands with its own content" "x y" "$(cat "/mnt/$to/sh/p/a.txt" "/mnt/$to/sh/p/b.txt" 2>&1 | paste -sd' ')"
+done
+
 start "a hardlink group from the secondary lands as one file on the primary"
 mk disk1 sh/p/a.txt
 mkdir -p /mnt/disk1/sh/q

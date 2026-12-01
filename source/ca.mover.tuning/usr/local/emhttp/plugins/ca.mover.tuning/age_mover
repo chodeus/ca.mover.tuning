@@ -3367,6 +3367,13 @@ processTheMoves() {
                 [ "$STAGE_ROW" = 0 ] && not_moved "$(( NBFILES > 0 ? NBFILES : 1 ))"
                 continue
             fi
+            # installNoReplace links one copy to every name: a name another writer replaced since planning is no longer the group's
+            if [ "$link_group" = 1 ] && ontoPrimary && ! byUnraidMove &&
+                [ "$(stat -c '%d:%i' -- "${SYNCED_FILES_ARR[@]//\/.\//\/}" 2>/dev/null | sort -u | wc -l)" -gt 1 ]; then
+                mvlogger "Left where they are, as they are no longer hardlinks of one file: $SYNCED_FILES"
+                [ "$STAGE_ROW" = 0 ] && not_moved "$NBFILES"
+                continue
+            fi
 
             # An open name keeps its source copy alive, so moving it frees nothing: skip it like Unraid's move.
             # filesInUse takes an exclusive lease at this point, or uses fuser when leases are unavailable.
@@ -3513,7 +3520,14 @@ processTheMoves() {
             # it notes what a real move takes off the source: every file, and with Unraid's move a folder its rmdir
             # would take, as move leaves any other
             names=${#SYNCED_FILES_ARR[@]}
-            arrived=$names
+            # names gone before the transfer count as vanished, as in a real run
+            arrived=${#present[@]}
+            vanished=$((names - arrived))
+            if [ "$TESTMODE" = "yes" ]; then
+                for f in "${SYNCED_FILES_ARR[@]}"; do
+                    [ -z "${GONE_BEFORE[$f]}" ] || mvlogger "TEST MODE: Gone from the source before its turn: $(qp "${f//\/.\//\/}")"
+                done
+            fi
             if [ "$TESTMODE" = "yes" ] && ! byUnraidMove && towardPrimary && presentHeld; then
                 arrived=0
                 for f in "${present[@]}"; do
@@ -3527,14 +3541,14 @@ processTheMoves() {
                 done
             fi
 
-            # a dry run counts every name of a row it did not leave as done; a real run counts only verified arrivals
-            vanished=0
+            # a dry run counts every present name of a row it did not leave as done; a real run counts only verified arrivals
             tool_error=0
             # names no longer waiting on the source: arrived, or already gone before their turn
-            left=$arrived
+            left=$((arrived + vanished))
             # Unraid move exits 0 even when it fails or skips an existing target, so check every name
             if [ "$TESTMODE" != "yes" ]; then
                 arrived=0
+                vanished=0
                 noted=()
                 for f in "${SYNCED_FILES_ARR[@]}"; do
                     rel=${f#"$SOURCE/./"}

@@ -450,8 +450,9 @@ for tool in rsync move; do
     [ "$tool" = move ] || want=$'Deleted empty moved folder: /mnt/cache/sh/p/e\n'$want
     same_in_test_mode "topFolder, a folder row's folder gone before its turn, its parent deleted ($tool)" "$want" \
         folder_rows_one_gone cleanFolders topFolder movefilesTool "$tool"
+    # as in a real run, no walk starts from a folder gone before its turn: it arrived nowhere
     [ "${AGE_MOVER_DEBUG:-0}" != 2 ] ||
-        dlog_has '"/mnt/cache/sh/p/g" is gone from the source: the walk starts at its parent "/mnt/cache/sh/p"'
+        dlog_lacks '"/mnt/cache/sh/p/g" is gone from the source'
 done
 
 # move leaves a folder that holds something, here a file written after the planning: nothing in the share empties, so
