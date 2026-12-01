@@ -26,8 +26,8 @@ run_moves
 check "the primary's files keep their content" "newer edit newer edit" "$(cat /mnt/cache/sh/p/f.txt /mnt/cache/sh/p/g.txt | paste -sd' ')"
 cache_is sh sh/p sh/p/f.txt sh/p/g.txt
 holds disk1 sh sh/p sh/p/f.txt sh/p/g.txt
-log_has 'Left where it is: "/mnt/disk1/sh/p/f.txt" differs from the file already at "/mnt/cache/sh/p/f.txt", which the share shows; remove the copy you do not want'
-log_has 'Left where it is: "/mnt/disk1/sh/p/g.txt" differs from the file already at "/mnt/cache/sh/p/g.txt"'
+log_has 'Left where it is: "/mnt/disk1/sh/p/f.txt" differs from the file or link already at "/mnt/cache/sh/p/f.txt", which the share shows; remove the copy you do not want'
+log_has 'Left where it is: "/mnt/disk1/sh/p/g.txt" differs from the file or link already at "/mnt/cache/sh/p/g.txt"'
 counter PRIMARYCONFLICTFILES 2
 counter MOVEDFILES 0
 counter NOTMOVEDFILES 0
@@ -242,8 +242,31 @@ for tool in rsync move; do
     check "the link still points where it did" /nowhere "$(readlink /mnt/cache/sh/p/f.txt)"
     cache_is sh sh/p sh/p/f.txt
     holds disk1 sh sh/p sh/p/f.txt
-    log_has 'Left where it is: "/mnt/disk1/sh/p/f.txt" differs from the file already at "/mnt/cache/sh/p/f.txt"'
+    log_has 'Left where it is: "/mnt/disk1/sh/p/f.txt" differs from the file or link already at "/mnt/cache/sh/p/f.txt"'
     counter PRIMARYCONFLICTFILES 1
+done
+
+# Unraid's move skips a file whose target exists, so test mode must not count it, nor its folder as emptied
+for f in 'move from secondary:disk1:cache' 'move from primary:cache:user0'; do
+    IFS=: read -r action from to <<<"$f"
+    for mode in no yes; do
+        start "Unraid's move ($action$([ $mode = yes ] && echo ', test mode')) leaves a file whose copy is already at the target" \
+            movefilesTool move cleanFolders yes testmode $mode
+        mk "$from" sh/p/f.txt
+        mkdir -p "/mnt/$to/sh/p"
+        cp -a "/mnt/$from/sh/p/f.txt" "/mnt/$to/sh/p/f.txt"
+        row "$action" f sh/p/f.txt | list
+        run_moves
+        holds "$from" sh sh/p sh/p/f.txt
+        log_lacks "empty folder: /mnt/$from/sh/p"
+        if [ $mode = yes ]; then
+            log_has "TEST MODE: Would stay on the source, as Unraid's move does not replace \"/mnt/$to/sh/p/f.txt\": \"/mnt/$from/sh/p/f.txt\""
+        else
+            log_has "Still on the source after the move: \"/mnt/$from/sh/p/f.txt\""
+        fi
+        counter MOVEDFILES 0
+        counter NOTMOVEDFILES 1
+    done
 done
 
 start "folders whose mode, owner or date cannot be set leave the file moved, with the error counted"
@@ -352,7 +375,7 @@ for action in 'move from secondary' 'sync from secondary'; do
     holds disk1 sh sh/p sh/p/f.txt
     check "the link stays" /mnt/cache/sh/o.txt "$(readlink /mnt/cache/sh/p/f.txt)"
     check "its target keeps its content" other "$(cat /mnt/cache/sh/o.txt)"
-    log_has 'Left where it is: "/mnt/disk1/sh/p/f.txt" differs from the file already at "/mnt/cache/sh/p/f.txt"'
+    log_has 'Left where it is: "/mnt/disk1/sh/p/f.txt" differs from the file or link already at "/mnt/cache/sh/p/f.txt"'
     counter MOVEDFILES 0
 done
 

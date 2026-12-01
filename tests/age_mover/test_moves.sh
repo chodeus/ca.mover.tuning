@@ -106,7 +106,7 @@ for tool in rsync move; do
     run_moves
     check "the primary's files keep their content" "newer edit newer edit" "$(cat /mnt/cache/sh/p/f.txt /mnt/cache/sh/p/g.txt | paste -sd' ')"
     holds disk1 sh sh/p sh/p/f.txt sh/p/g.txt
-    log_has 'Left where it is: "/mnt/disk1/sh/p/f.txt" differs from the file already at "/mnt/cache/sh/p/f.txt", which the share shows; remove the copy you do not want'
+    log_has 'Left where it is: "/mnt/disk1/sh/p/f.txt" differs from the file or link already at "/mnt/cache/sh/p/f.txt", which the share shows; remove the copy you do not want'
     log_count 2 'Left where it is:'
     counter PRIMARYCONFLICTFILES 2
     counter NOTMOVEDFILES 0

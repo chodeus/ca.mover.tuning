@@ -2651,7 +2651,7 @@ byUnraidMove() { [[ "$ACTION" =~ "move" && "$MOVE_FILES_TOOL" = "move" ]]; }
 keptForDiffer() {
     local rel
     for rel in "${DIFFERS[@]}"; do
-        listDiffer "Left where it is: $(qp "$SOURCE/$rel") differs from the file already at $(qp "$DESTINATION/$rel"), which the share shows; remove the copy you do not want"
+        listDiffer "Left where it is: $(qp "$SOURCE/$rel") differs from the file or link already at $(qp "$DESTINATION/$rel"), which the share shows; remove the copy you do not want"
     done
     if [ "$STAGE_ROW" = 1 ]; then
         STAGED_KEPT[$chain_key]=$GONE
@@ -3536,6 +3536,13 @@ processTheMoves() {
                 done
             elif [ "$TESTMODE" = "yes" ] && [[ "$ACTION" =~ "move" ]] && { [ "$FILETYPE" = "f" ] || [ "$MOVE_FILES_TOOL" = "move" ]; }; then
                 for f in "${present[@]}"; do
+                    rel=${f#"$SOURCE/./"}
+                    # Unraid's move never replaces what is at the target: the file stays, as a real run reports
+                    if byUnraidMove && [ "$FILETYPE" = "f" ] && { [ -e "$DESTINATION/$rel" ] || [ -L "$DESTINATION/$rel" ]; }; then
+                        arrived=$((arrived - 1))
+                        mvlogger "TEST MODE: Would stay on the source, as Unraid's move does not replace $(qp "$DESTINATION/$rel"): $(qp "$SOURCE/$rel")"
+                        continue
+                    fi
                     f=${f//\/.\//\/}
                     [ "$FILETYPE" = "f" ] || would_rmdir "$f" && TEST_GONE[$f]=1
                 done
@@ -4134,10 +4141,10 @@ start() {
             mvlogger "$VANISHEDFILES files and $VANISHEDFOLDERS folders were gone from the source before their turn."
         fi
         if [ "$SYNCCONFLICTFILES" -gt 0 ]; then
-            mvlogger_t "%s files were not synchronized: synchronizing them would replace a different file on the secondary storage. Check the Mover Tuning log." "warning" "$SYNCCONFLICTFILES"
+            mvlogger_t "%s files were not synchronized: synchronizing them would replace a different file or a link on the secondary storage. If Mover Tuning logs its actions, its log names each one." "warning" "$SYNCCONFLICTFILES"
         fi
         if [ "$PRIMARYCONFLICTFILES" -gt 0 ]; then
-            mvlogger_t "%s files were not moved or synchronized to the primary storage: a different file is already in their place there, and the share shows that one. Check the Mover Tuning log." "warning" "$PRIMARYCONFLICTFILES"
+            mvlogger_t "%s files were not moved or synchronized to the primary storage: a different file or a link is already in their place there, and the share shows that one. If Mover Tuning logs its actions, its log names each one." "warning" "$PRIMARYCONFLICTFILES"
         fi
         if [ $((NOTMOVEDFILES + NOTMOVEDFOLDERS)) -gt 0 ]; then
             mvlogger "$NOTMOVEDFILES files and $NOTMOVEDFOLDERS folders representing $(bytes_to_human "$NOTMOVEDSIZE") could not be moved/synced."
@@ -4146,7 +4153,7 @@ start() {
         # files that arrived although rsync reported an error: not a failed move, but worth a look
         if [ $((TOOLERRORFILES + TOOLERRORFOLDERS)) -gt 0 ]; then
             mvlogger "$TOOLERRORFILES files and $TOOLERRORFOLDERS folders were moved/synced, but rsync reported errors for them (see the rsync lines above)."
-            unraid_notify "$(translate_text "%s files and %s folders were moved/synced, but rsync reported errors for them. Check the Mover Tuning log." "$TOOLERRORFILES" "$TOOLERRORFOLDERS")" "failure"
+            unraid_notify "$(translate_text "%s files and %s folders were moved/synced, but rsync reported errors for them. If Mover Tuning logs its actions, its log has the errors." "$TOOLERRORFILES" "$TOOLERRORFOLDERS")" "failure"
         fi
     fi
 

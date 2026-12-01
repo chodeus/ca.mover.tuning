@@ -36,6 +36,11 @@ while IFS= read -r p; do
     root=${p#/mnt/} root=${root%%/*}
     rel=${p#/mnt/"$root"/} to=/mnt/cache
     [ "$root" = cache ] && to=/mnt/user0
+    # as Unraid 7.4.1's move: a file whose target exists stays, whatever the target, and the exit code is still 0
+    if [ ! -d "$p" ] && { [ -e "$to/$rel" ] || [ -L "$to/$rel" ]; }; then
+        echo "move: $p File exists"
+        continue
+    fi
     mkdir -p "$to/${rel%/*}"
     if [ -d "$p" ] && [ ! -L "$p" ]; then
         mkdir -p "$to/$rel" && rmdir "$p" 2>/dev/null
