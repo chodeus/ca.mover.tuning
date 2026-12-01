@@ -26,8 +26,8 @@ run_moves
 check "the primary's files keep their content" "newer edit newer edit" "$(cat /mnt/cache/sh/p/f.txt /mnt/cache/sh/p/g.txt | paste -sd' ')"
 cache_is sh sh/p sh/p/f.txt sh/p/g.txt
 holds disk1 sh sh/p sh/p/f.txt sh/p/g.txt
-log_has 'Left where it is: "/mnt/disk1/sh/p/f.txt" differs from the file or link already at "/mnt/cache/sh/p/f.txt", which the share shows; remove the copy you do not want'
-log_has 'Left where it is: "/mnt/disk1/sh/p/g.txt" differs from the file or link already at "/mnt/cache/sh/p/g.txt"'
+log_has 'Left where it is: "/mnt/disk1/sh/p/f.txt" differs from what is already at "/mnt/cache/sh/p/f.txt", which the share shows; remove the copy you do not want'
+log_has 'Left where it is: "/mnt/disk1/sh/p/g.txt" differs from what is already at "/mnt/cache/sh/p/g.txt"'
 counter PRIMARYCONFLICTFILES 2
 counter MOVEDFILES 0
 counter NOTMOVEDFILES 0
@@ -242,7 +242,7 @@ for tool in rsync move; do
     check "the link still points where it did" /nowhere "$(readlink /mnt/cache/sh/p/f.txt)"
     cache_is sh sh/p sh/p/f.txt
     holds disk1 sh sh/p sh/p/f.txt
-    log_has 'Left where it is: "/mnt/disk1/sh/p/f.txt" differs from the file or link already at "/mnt/cache/sh/p/f.txt"'
+    log_has 'Left where it is: "/mnt/disk1/sh/p/f.txt" differs from what is already at "/mnt/cache/sh/p/f.txt"'
     counter PRIMARYCONFLICTFILES 1
 done
 
@@ -375,7 +375,7 @@ for action in 'move from secondary' 'sync from secondary'; do
     holds disk1 sh sh/p sh/p/f.txt
     check "the link stays" /mnt/cache/sh/o.txt "$(readlink /mnt/cache/sh/p/f.txt)"
     check "its target keeps its content" other "$(cat /mnt/cache/sh/o.txt)"
-    log_has 'Left where it is: "/mnt/disk1/sh/p/f.txt" differs from the file or link already at "/mnt/cache/sh/p/f.txt"'
+    log_has 'Left where it is: "/mnt/disk1/sh/p/f.txt" differs from what is already at "/mnt/cache/sh/p/f.txt"'
     counter MOVEDFILES 0
 done
 
@@ -517,7 +517,7 @@ row 'move from secondary' f sh/p/f.txt | list
 standin rsync "case \"\$*\" in *.ca.mover.tuning.*) p=\$PPID
     while [ \"\$(cut -d' ' -f4 /proc/\$p/stat)\" != $$ ]; do p=\$(cut -d' ' -f4 /proc/\$p/stat); done
     echo $$ >'$PAUSEFILE'
-    ( printf helper >/proc/self/comm; until grep -qF 'Paused: the copy waits for Resume' '$MOVER_LOG'; do sleep 0.1; done; kill -TERM \$p ) </dev/null >/dev/null 2>&1 &
+    ( printf helper >/proc/self/comm; until grep -qF 'Paused: the copy waits for Resume' '$MOVER_LOG'; do [ \$SECONDS -lt 15 ] || exit; sleep 0.1; done; kill -TERM \$p ) </dev/null >/dev/null 2>&1 &
     sleep 10 2>/dev/null ;; esac"
 # lifts the pause, so a run that waits for its copy still ends; the kill below leaves its sleep, which must not hold a pipe
 ( sleep 15; rm -f "$PAUSEFILE" ) </dev/null >/dev/null 2>&1 &

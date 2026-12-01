@@ -2651,7 +2651,7 @@ byUnraidMove() { [[ "$ACTION" =~ "move" && "$MOVE_FILES_TOOL" = "move" ]]; }
 keptForDiffer() {
     local rel
     for rel in "${DIFFERS[@]}"; do
-        listDiffer "Left where it is: $(qp "$SOURCE/$rel") differs from the file or link already at $(qp "$DESTINATION/$rel"), which the share shows; remove the copy you do not want"
+        listDiffer "Left where it is: $(qp "$SOURCE/$rel") differs from what is already at $(qp "$DESTINATION/$rel"), which the share shows; remove the copy you do not want"
     done
     if [ "$STAGE_ROW" = 1 ]; then
         STAGED_KEPT[$chain_key]=$GONE
@@ -4141,10 +4141,10 @@ start() {
             mvlogger "$VANISHEDFILES files and $VANISHEDFOLDERS folders were gone from the source before their turn."
         fi
         if [ "$SYNCCONFLICTFILES" -gt 0 ]; then
-            mvlogger_t "%s files were not synchronized: synchronizing them would replace a different file or a link on the secondary storage. If Mover Tuning logs its actions, its log names each one." "warning" "$SYNCCONFLICTFILES"
+            mvlogger_t "%s files were not synchronized: synchronizing them would replace a different file or a link on the secondary storage. If Mover Tuning logs its actions, its log shows what is in the way, for up to 100 names a run." "warning" "$SYNCCONFLICTFILES"
         fi
         if [ "$PRIMARYCONFLICTFILES" -gt 0 ]; then
-            mvlogger_t "%s files were not moved or synchronized to the primary storage: a different file or a link is already in their place there, and the share shows that one. If Mover Tuning logs its actions, its log names each one." "warning" "$PRIMARYCONFLICTFILES"
+            mvlogger_t "%s files were not moved or synchronized to the primary storage: something else is already in their place there, and the share shows that. If Mover Tuning logs its actions, its log shows what is in the way, for up to 100 names a run." "warning" "$PRIMARYCONFLICTFILES"
         fi
         if [ $((NOTMOVEDFILES + NOTMOVEDFOLDERS)) -gt 0 ]; then
             mvlogger "$NOTMOVEDFILES files and $NOTMOVEDFOLDERS folders representing $(bytes_to_human "$NOTMOVEDSIZE") could not be moved/synced."
