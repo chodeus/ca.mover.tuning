@@ -2698,7 +2698,8 @@ installNoReplace() {
         [ ${#dirs[@]} -eq 0 ] ||
             logged rsync --archive --xattrs --relative --no-recursive --dirs "${dirs[@]}" "$DESTINATION/" || rc=1
     fi
-    if [[ "$ACTION" =~ "move" ]] && [ ${#DIFFERS[@]} -eq 0 ]; then
+    # a staged move's sync row runs only after a clean move: after a failed step its sources stay for a later run
+    if [[ "$ACTION" =~ "move" ]] && [ ${#DIFFERS[@]} -eq 0 ] && { [ "$rc" = 0 ] || [ "$STAGE_ROW" = 0 ]; }; then
         # as rsync --remove-source-files: a name changed since its copy stays
         for f in "${present[@]}"; do
             rel=${f#"$SOURCE/./"}

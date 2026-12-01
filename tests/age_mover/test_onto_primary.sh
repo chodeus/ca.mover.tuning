@@ -361,6 +361,26 @@ log_has 'TEST MODE: Would not sync "/mnt/cache/./sh/x/f.txt" : its move to the p
 log_lacks 'Would Sync'
 counter MOVEDFILES 0
 
+start "a staged move whose closing folder step fails keeps its source, and the next run finishes it" synchronizeCache yes
+mk other sh/x/f.txt
+{ row 'move unattended to primary' f sh/x/f.txt; row 'sync unattended to secondary' f sh/x/f.txt; } | list
+standin rsync 'case " $* " in *" --dirs "*) exit 23 ;; esac'
+run_moves
+holds other sh sh/x sh/x/f.txt
+cache_is sh sh/x sh/x/f.txt
+log_has 'Not syncing "/mnt/cache/./sh/x/f.txt" : its move to the primary did not complete'
+counter NOTMOVEDFILES 1
+rm -f "$T/bin/rsync"
+hash -r
+# the planner gives both rows of a chain the unattended file's inode
+i=$(stat -c %i /mnt/other/sh/x/f.txt)
+{ row 'move unattended to primary' f sh/x/f.txt; row 'sync unattended to secondary' f sh/x/f.txt '' "$i"; } | list
+run_moves
+check "the source is gone" no "$([ -e /mnt/other/sh/x/f.txt ] && echo yes || echo no)"
+cache_is sh sh/x sh/x/f.txt
+array_is sh sh/x sh/x/f.txt
+counter MOVEDFILES 1
+
 # a link's own size is its target's length, and touch -h sets its date: here both match the source's
 for action in 'move from secondary' 'sync from secondary'; do
     start "a $action keeps a link at the name on the primary whose own size and date match the source"
