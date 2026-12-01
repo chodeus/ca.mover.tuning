@@ -210,16 +210,52 @@ check "each name is its own file of 1 link" "1 1 two files" \
     "$(stat -c %h /mnt/cache/sh/p/a.txt /mnt/cache/sh/q/b.txt | paste -sd' ') $([ /mnt/cache/sh/p/a.txt -ef /mnt/cache/sh/q/b.txt ] || echo two files)"
 counter MOVEDFILES 2
 
-start "a name changed on the source after its copy stays there"
-mk disk1 sh/p/f.txt
-row 'move from secondary' f sh/p/f.txt | list
-after_first_rsync "printf 'more\n' >>/mnt/disk1/sh/p/f.txt"
-run_moves
-check "the source keeps the change" "x more" "$(paste -sd' ' /mnt/disk1/sh/p/f.txt)"
-cache_is sh sh/p sh/p/f.txt
-log_has 'Still on the source after the move: "/mnt/disk1/sh/p/f.txt"'
-counter MOVEDFILES 0
-counter NOTMOVEDFILES 1
+for action in 'move from secondary' 'sync from secondary'; do
+    start "a $action of a name changed on the source while copied puts no copy on the primary, and the next run takes it"
+    mk disk1 sh/p/f.txt
+    row "$action" f sh/p/f.txt | list
+    after_first_rsync "printf 'more\n' >>/mnt/disk1/sh/p/f.txt"
+    rm -f "$T/linked"
+    standin ln "case \" \$* \" in *' -T '*) echo linked >>'$T/linked' ;; esac"
+    run_moves
+    check "the source keeps the change" "x more" "$(paste -sd' ' /mnt/disk1/sh/p/f.txt)"
+    check "no copy was linked on the primary" "" "$(cat "$T/linked" 2>/dev/null)"
+    cache_is sh sh/p
+    log_has 'Changed while being copied, left for a later run: "/mnt/disk1/sh/p/f.txt"'
+    counter MOVEDFILES 0
+    counter NOTMOVEDFILES 1
+    row "$action" f sh/p/f.txt | list
+    run_moves
+    check "the primary has the changed file" "x more" "$(paste -sd' ' /mnt/cache/sh/p/f.txt)"
+    counter MOVEDFILES 1
+
+    # the stand-in changes the source between the check before the link and the link
+    start "a $action of a name changed on the source as its copy is linked takes that copy off the primary again"
+    mk disk1 sh/p/f.txt
+    row "$action" f sh/p/f.txt | list
+    standin ln 'case " $* " in *" -T "*) printf "more\n" >>/mnt/disk1/sh/p/f.txt ;; esac'
+    run_moves
+    check "the source keeps the change" "x more" "$(paste -sd' ' /mnt/disk1/sh/p/f.txt)"
+    cache_is sh sh/p
+    log_has 'Changed while being copied, left for a later run: "/mnt/disk1/sh/p/f.txt"'
+    log_has 'Did not arrive: "/mnt/disk1/sh/p/f.txt"'
+    counter MOVEDFILES 0
+    counter NOTMOVEDFILES 1
+
+    start "a $action keeps a copy written on the primary after its link, though its source changed too"
+    mk disk1 sh/p/f.txt
+    row "$action" f sh/p/f.txt | list
+    printf '#!/bin/bash\nprintf "more\\n" >>/mnt/disk1/sh/p/f.txt\n%q "$@" || exit\ncase " $* " in *" -T "*) printf "written\\n" >>"${@: -1}" ;; esac\n' \
+        "$(PATH=${PATH#"$T/bin:"} command -v ln)" >"$T/bin/ln"
+    chmod 755 "$T/bin/ln"
+    hash -r
+    run_moves
+    check "the primary keeps what was written to it" "x written" "$(paste -sd' ' /mnt/cache/sh/p/f.txt)"
+    check "the source keeps the change" "x more" "$(paste -sd' ' /mnt/disk1/sh/p/f.txt)"
+    log_lacks 'Changed while being copied'
+    counter MOVEDFILES 0
+    counter NOTMOVEDFILES 1
+done
 
 start "the folders a move makes on the primary take the source's mode, owner and date"
 mk disk1 sh/p/q/f.txt
@@ -361,15 +397,18 @@ log_has 'TEST MODE: Would not sync "/mnt/cache/./sh/x/f.txt" : its move to the p
 log_lacks 'Would Sync'
 counter MOVEDFILES 0
 
-start "a staged move whose closing folder step fails keeps its source, and the next run finishes it" synchronizeCache yes
+start "a staged move whose closing folder step fails keeps its source and syncs, and the next run takes the source" synchronizeCache yes
 mk other sh/x/f.txt
 { row 'move unattended to primary' f sh/x/f.txt; row 'sync unattended to secondary' f sh/x/f.txt; } | list
 standin rsync 'case " $* " in *" --dirs "*) exit 23 ;; esac'
 run_moves
 holds other sh sh/x sh/x/f.txt
 cache_is sh sh/x sh/x/f.txt
-log_has 'Not syncing "/mnt/cache/./sh/x/f.txt" : its move to the primary did not complete'
-counter NOTMOVEDFILES 1
+array_is sh sh/x sh/x/f.txt
+log_lacks 'Not syncing'
+counter MOVEDFILES 1
+counter TOOLERRORFILES 1
+counter NOTMOVEDFILES 0
 rm -f "$T/bin/rsync"
 hash -r
 # the planner gives both rows of a chain the unattended file's inode
@@ -379,7 +418,48 @@ run_moves
 check "the source is gone" no "$([ -e /mnt/other/sh/x/f.txt ] && echo yes || echo no)"
 cache_is sh sh/x sh/x/f.txt
 array_is sh sh/x sh/x/f.txt
-counter MOVEDFILES 1
+# one more over the first run's
+counter MOVEDFILES 2
+
+# the stand-in changes the group's file after the check that let a.txt go, before its removal
+start "a staged link group changed after one name left the source is synced as it was copied, and the changed name stays" synchronizeCache yes
+mk other sh/x/a.txt
+ln /mnt/other/sh/x/a.txt /mnt/other/sh/x/b.txt
+for r in 'move unattended to primary' 'sync unattended to secondary'; do row "$r" f sh/x/a.txt; row "$r" f sh/x/b.txt; done | list
+standin rm 'case " $* " in *" /mnt/other/sh/x/a.txt "*) printf "more\n" >>/mnt/other/sh/x/b.txt ;; esac'
+run_moves
+holds other sh sh/x sh/x/b.txt
+check "the source keeps the change" "x more" "$(paste -sd' ' /mnt/other/sh/x/b.txt)"
+cache_is sh sh/x sh/x/a.txt sh/x/b.txt
+array_is sh sh/x sh/x/a.txt sh/x/b.txt
+check "the secondary has the group as copied" "x x" "$(cat /mnt/user0/sh/x/a.txt /mnt/user0/sh/x/b.txt | paste -sd' ')"
+log_lacks 'Not syncing'
+counter TOOLERRORFILES 2
+
+start "a staged link group with a name its source could not remove is synced all the same, and the next run takes that name" synchronizeCache yes
+mk other sh/x/a.txt
+ln /mnt/other/sh/x/a.txt /mnt/other/sh/x/b.txt
+for r in 'move unattended to primary' 'sync unattended to secondary'; do row "$r" f sh/x/a.txt; row "$r" f sh/x/b.txt; done | list
+standin rm 'case " $* " in *" /mnt/other/sh/x/b.txt "*) echo "rm: cannot remove: Operation not permitted" >&2; exit 1 ;; esac'
+run_moves
+holds other sh sh/x sh/x/b.txt
+cache_is sh sh/x sh/x/a.txt sh/x/b.txt
+array_is sh sh/x sh/x/a.txt sh/x/b.txt
+links 2 sh/x/a.txt
+log_has 'Still on the source after the move: "/mnt/other/sh/x/b.txt"'
+log_lacks 'Not syncing'
+counter MOVEDFILES 2
+counter TOOLERRORFILES 2
+rm -f "$T/bin/rm"
+hash -r
+i=$(stat -c %i /mnt/other/sh/x/b.txt)
+{ row 'move unattended to primary' f sh/x/b.txt; row 'sync unattended to secondary' f sh/x/b.txt 1 "$i"; } | list
+run_moves
+check "b.txt is gone from the source" no "$([ -e /mnt/other/sh/x/b.txt ] && echo yes || echo no)"
+array_is sh sh/x sh/x/a.txt sh/x/b.txt
+links 2 sh/x/a.txt
+# one more over the first run's
+counter MOVEDFILES 3
 
 # a link's own size is its target's length, and touch -h sets its date: here both match the source's
 for action in 'move from secondary' 'sync from secondary'; do

@@ -110,6 +110,58 @@ for tool in rsync move; do
     log_lacks 'Gone from the source before its turn'
     log_lacks 'Would not sync'
 
+    begin "an unattended folder staged to the primary, then synced ($tool)" movefilesTool "$tool" synchronizeCache yes
+    mkdir -p /mnt/other/sh/e
+    { row 'move unattended to primary' d sh/e; row 'sync unattended to secondary' d sh/e; } | list
+    run_moves
+    # Unraid's move removes the folder; after rsync, the empty-folder pass does
+    holds other sh
+    cache_is sh sh/e
+    array_is sh sh/e
+    counter MOVEDFOLDERS 1
+
+    begin "test mode syncs an unattended folder its staged move would deliver, as a real run does ($tool)" movefilesTool "$tool" synchronizeCache yes testmode yes
+    mkdir -p /mnt/other/sh/e
+    { row 'move unattended to primary' d sh/e; row 'sync unattended to secondary' d sh/e; } | list
+    run_moves
+    holds other sh sh/e
+    cache_is
+    counter MOVEDFOLDERS 1
+    counter VANISHEDFOLDERS 0
+    counter NOTMOVEDFOLDERS 0
+    log_lacks 'Gone from the source before its turn'
+    log_lacks 'Would not sync'
+
+    for mode in no yes; do
+        begin "of two array disks' different files at one path, one moves and the other is left (testmode $mode, $tool)" movefilesTool "$tool" testmode "$mode"
+        mk disk1 sh/p/f.txt
+        touch -d @1700000000 /mnt/disk1/sh/p/f.txt
+        r1=$(row 'move from secondary' f sh/p/f.txt)
+        mkdir -p /mnt/disk2/sh/p && printf 'longer\n' >/mnt/disk2/sh/p/f.txt
+        { echo "$r1"; row 'move from secondary' f sh/p/f.txt; } | list
+        run_moves
+        counter MOVEDFILES 1
+        counter PRIMARYCONFLICTFILES 1
+        counter NOTMOVEDFILES 0
+        [ "$mode" = yes ] && cache_is
+
+        begin "of two array disks' copies of one file at one path, the second moves as the first unless Unraid's move keeps it (testmode $mode, $tool)" movefilesTool "$tool" testmode "$mode"
+        mk disk1 sh/p/f.txt
+        r1=$(row 'move from secondary' f sh/p/f.txt '' '' 1700000000)
+        mk disk2 sh/p/f.txt
+        touch -d @1700000000 /mnt/disk1/sh/p/f.txt /mnt/disk2/sh/p/f.txt
+        { echo "$r1"; row 'move from secondary' f sh/p/f.txt; } | list
+        run_moves
+        counter PRIMARYCONFLICTFILES 0
+        if [ "$tool" = move ]; then
+            counter MOVEDFILES 1
+            counter NOTMOVEDFILES 1
+        else
+            counter MOVEDFILES 2
+            counter NOTMOVEDFILES 0
+        fi
+    done
+
     begin "a different file on the primary is replaced by no move or sync from the secondary ($tool)" movefilesTool "$tool"
     mk disk1 sh/p/f.txt sh/p/g.txt
     { row 'move from secondary' f sh/p/f.txt; row 'sync from secondary' f sh/p/g.txt; } | list

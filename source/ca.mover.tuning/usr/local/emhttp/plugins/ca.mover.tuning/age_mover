@@ -2617,8 +2617,13 @@ differentTargets() {
         rel=${f#"$SOURCE/./"}
         if [ ! -e "$SOURCE/$rel" ]; then GONE=$((GONE + 1)); continue; fi
         if ! ontoPrimary && placeHeld "$rel"; then DIFFERS+=("$rel"); continue; fi
-        [ ! -e "$DESTINATION/$rel" ] && [ ! -L "$DESTINATION/$rel" ] ||
+        if [ -e "$DESTINATION/$rel" ] || [ -L "$DESTINATION/$rel" ]; then
             same_copy "$SOURCE/$rel" "$DESTINATION/$rel" || DIFFERS+=("$rel")
+        # test mode: a place an earlier row's simulated move filled, with that file's size and time
+        elif [ -n "${TEST_THERE[$DESTINATION/$rel]}" ] &&
+            [ "${TEST_THERE[$DESTINATION/$rel]}" != "$(stat -c '%s %Y' -- "$SOURCE/$rel" 2>/dev/null)" ]; then
+            DIFFERS+=("$rel")
+        fi
     done
 }
 
@@ -2671,8 +2676,8 @@ logged() {
 # Copies an ontoPrimary row's present names, never over a file: per filesystem, a temporary copy linked to each missing
 # name (DIFFERS: those a different file took meanwhile); a move then removes matching sources, none if DIFFERS has one
 installNoReplace() {
-    local f rel rc=0 need=() have=() dirs=()
-    local -A seen=() tmp_of=()
+    local f rel rc=0 removed=0 need=() have=() dirs=()
+    local -A seen=() tmp_of=() linked=()
     DIFFERS=() INSTALL_TMPS=()
     ! presentHeld || return 1
     for f in "${present[@]}"; do
@@ -2698,14 +2703,20 @@ installNoReplace() {
         [ ${#dirs[@]} -eq 0 ] ||
             logged rsync --archive --xattrs --relative --no-recursive --dirs "${dirs[@]}" "$DESTINATION/" || rc=1
     fi
-    # a staged move's sync row runs only after a clean move: after a failed step its sources stay for a later run
+    # a staged move's failed step keeps every source: its sync row skips a group with a name missing on the primary
     if [[ "$ACTION" =~ "move" ]] && [ ${#DIFFERS[@]} -eq 0 ] && { [ "$rc" = 0 ] || [ "$STAGE_ROW" = 0 ]; }; then
         # as rsync --remove-source-files: a name changed since its copy stays
         for f in "${present[@]}"; do
             rel=${f#"$SOURCE/./"}
-            ! same_copy "$SOURCE/$rel" "$DESTINATION/$rel" || logged rm -f -- "$SOURCE/$rel" || rc=1
+            ! same_copy "$SOURCE/$rel" "$DESTINATION/$rel" || { logged rm -f -- "$SOURCE/$rel" && removed=$((removed + 1)); } || rc=1
         done
     fi
+    # a copy linked before its source changed goes again, unless written since or a name of its group left the source
+    [ "$removed" -gt 0 ] || for rel in "${!linked[@]}"; do
+        [ -e "$SOURCE/$rel" ] && ! same_copy "$SOURCE/$rel" "$DESTINATION/$rel" &&
+            [ "$(stat -c '%d:%i %s %.9Y' -- "$DESTINATION/$rel" 2>/dev/null)" = "${linked[$rel]}" ] || continue
+        logged rm -f -- "$DESTINATION/$rel" && mvlogger "Changed while being copied, left for a later run: $(qp "$SOURCE/$rel")"
+    done
     # for keptForDiffer: names can go during the copy
     GONE=0
     for f in "${SYNCED_FILES_ARR[@]}"; do [ -e "${f//\/.\//\/}" ] || GONE=$((GONE + 1)); done
@@ -2754,7 +2765,7 @@ heldReason() { echo "Left where it is, as the primary holds a file or a link at 
 
 # installNoReplace's link of name $1 to its filesystem's copy (tmp_of), made first; ln refuses a name something holds
 installLink() {
-    local d=$DESTINATION/${1%/*} dev install_tmp err
+    local d=$DESTINATION/${1%/*} dev install_tmp err fp
     [ -d "$d" ] || installMkdir "${1%/*}" || return 1
     installSweep "$d"
     dev=$(stat -L -c %d -- "$d" 2>&1) || { mvlogger "$dev"; return 1; }
@@ -2767,7 +2778,13 @@ installLink() {
     fi
     # a failed copy returned its code once, for the name that made it; a name gone from the source meanwhile stays gone
     [ -n "${tmp_of[$dev]}" ] && [ -e "$SOURCE/$1" ] || return 0
-    err=$(ln -T -- "${tmp_of[$dev]}" "$DESTINATION/$1" 2>&1) && return
+    # a stale copy on the primary would be the share's file, and block every later run as a different one
+    if ! same_copy "$SOURCE/$1" "${tmp_of[$dev]}"; then
+        mvlogger "Changed while being copied, left for a later run: $(qp "$SOURCE/$1")"
+        return 1
+    fi
+    fp=$(stat -c '%d:%i %s %.9Y' -- "${tmp_of[$dev]}" 2>/dev/null)
+    err=$(ln -T -- "${tmp_of[$dev]}" "$DESTINATION/$1" 2>&1) && linked[$1]=$fp && return
     if [ -e "$DESTINATION/$1" ] || [ -L "$DESTINATION/$1" ]; then
         same_copy "$SOURCE/$1" "$DESTINATION/$1" || DIFFERS+=("$1")
         return 0
@@ -3236,7 +3253,7 @@ processTheMoves() {
     # files a test-mode move would have put on its destination, for a later row of its chain
     local -A TEST_THERE=()
     local -A CHARGED_BYTES=()
-    local -A STAGED_OK=()
+    local -A STAGED_OK=() STAGED_ERROR=()
     local -A STAGED_VANISHED=()
     local -A STAGED_INUSE=()
     local -A STAGED_KEPT=()
@@ -3520,12 +3537,14 @@ processTheMoves() {
                 continue
             fi
             # test mode: a row a real run leaves whole for placeHeld moves nothing, and its held names say why; otherwise
-            # it notes what a real move takes off the source: every file, and with Unraid's move a folder its rmdir
-            # would take, as move leaves any other
+            # it notes what a real move puts on the destination (TEST_THERE, a file's size and time) and takes off the
+            # source: every file, and with Unraid's move a folder its rmdir would take, as move leaves any other
             names=${#SYNCED_FILES_ARR[@]}
             # names gone before the transfer count as vanished, as in a real run
             arrived=${#present[@]}
             vanished=$((names - arrived))
+            # names still on the source with a file at their place on the primary, which a staged sync row can take
+            stayed=0
             if [ "$TESTMODE" = "yes" ]; then
                 for f in "${SYNCED_FILES_ARR[@]}"; do
                     [ -z "${GONE_BEFORE[$f]}" ] || mvlogger "TEST MODE: Gone from the source before its turn: $(qp "${f//\/.\//\/}")"
@@ -3537,23 +3556,26 @@ processTheMoves() {
                     rel=${f#"$SOURCE/./"}
                     ! placeHeld "$rel" || mvlogger "TEST MODE: $(heldReason): $(qp "$SOURCE/$rel")"
                 done
-            elif [ "$TESTMODE" = "yes" ] && [[ "$ACTION" =~ "move" ]] && { [ "$FILETYPE" = "f" ] || [ "$MOVE_FILES_TOOL" = "move" ]; }; then
+            elif [ "$TESTMODE" = "yes" ] && [[ "$ACTION" =~ "move" ]]; then
                 for f in "${present[@]}"; do
                     rel=${f#"$SOURCE/./"}
                     # Unraid's move never replaces what is at the target: the file stays, as a real run reports
-                    if byUnraidMove && [ "$FILETYPE" = "f" ] && { [ -e "$DESTINATION/$rel" ] || [ -L "$DESTINATION/$rel" ]; }; then
-                        arrived=$((arrived - 1))
+                    if byUnraidMove && [ "$FILETYPE" = "f" ] && { [ -e "$DESTINATION/$rel" ] || [ -L "$DESTINATION/$rel" ] ||
+                        [ -n "${TEST_THERE[$DESTINATION/$rel]}" ]; }; then
+                        arrived=$((arrived - 1)) stayed=$((stayed + 1))
                         mvlogger "TEST MODE: Would stay on the source, as Unraid's move does not replace $(qp "$DESTINATION/$rel"): $(qp "$SOURCE/$rel")"
                         continue
                     fi
-                    [ "$FILETYPE" != f ] || TEST_THERE[$DESTINATION/$rel]=1
+                    TEST_THERE[$DESTINATION/$rel]=$([ "$FILETYPE" = f ] && stat -c '%s %Y' -- "$SOURCE/$rel" 2>/dev/null || echo "$FILETYPE")
                     f=${f//\/.\//\/}
-                    [ "$FILETYPE" = "f" ] || would_rmdir "$f" && TEST_GONE[$f]=1
+                    [ "$FILETYPE" = "f" ] || { byUnraidMove && would_rmdir "$f"; } && TEST_GONE[$f]=1
                 done
             fi
 
             # a dry run counts every present name of a row it did not leave as done; a real run counts only verified arrivals
             tool_error=0
+            # a staged move's error is its sync row's: the sync mark waits, and a later run checks the copies again
+            [ "$ACTION" != "sync unattended to secondary" ] || [ -z "${STAGED_ERROR[$chain_key]}" ] || tool_error=1
             # names no longer waiting on the source: arrived, or already gone before their turn
             left=$((arrived + vanished))
             # Unraid move exits 0 even when it fails or skips an existing target, so check every name
@@ -3563,7 +3585,7 @@ processTheMoves() {
                 noted=()
                 for f in "${SYNCED_FILES_ARR[@]}"; do
                     rel=${f#"$SOURCE/./"}
-                    reason=""
+                    reason="" still=0
                     if [ -n "${GONE_BEFORE[$f]}" ]; then
                         reason="Gone from the source before its turn"
                     # Unraid's move takes its own way there
@@ -3576,7 +3598,7 @@ processTheMoves() {
                         reason="Copy does not match the source"
                     # rsync leaves a moved folder's source behind, so only a file must be gone
                     elif [[ "$ACTION" =~ "move" && "$FILETYPE" = "f" && -e "$SOURCE/$rel" ]]; then
-                        reason="Still on the source after the move"
+                        reason="Still on the source after the move" still=1
                     fi
                     if [ -n "$reason" ]; then
                         said=""
@@ -3586,6 +3608,7 @@ processTheMoves() {
                             vanished=$((vanished + 1))
                         else
                             said=$(move_tool_said "$SOURCE/$rel" "$rel")
+                            stayed=$((stayed + still))
                         fi
                         mvlogger "$reason: $(qp "$SOURCE/$rel")${said:+ ($said)}"
                         continue
@@ -3619,8 +3642,10 @@ processTheMoves() {
                 fi
             fi
 
-            # a staged move that delivered every name lets its sync row proceed; one that found names gone says so
-            [ "$STAGE_ROW" = 1 ] && [ "$arrived" -gt 0 ] && [ "$left" = "$names" ] && [ "$tool_error" = 0 ] && STAGED_OK[$chain_key]=1
+            # a staged move that put every name on the primary lets its sync row proceed, even with a name still on the
+            # source, as a removed one would go unsynced otherwise; an error goes to the sync row, and names gone say so
+            [ "$STAGE_ROW" = 1 ] && [ $((arrived + stayed)) -gt 0 ] && [ $((arrived + stayed + vanished)) = "$names" ] && STAGED_OK[$chain_key]=1
+            [ "$STAGE_ROW" = 1 ] && { [ "$tool_error" = 1 ] || [ "$stayed" -gt 0 ]; } && STAGED_ERROR[$chain_key]=1
             [ "$STAGE_ROW" = 1 ] && [ "${vanished:-0}" -gt 0 ] && STAGED_VANISHED[$chain_key]=$vanished
 
             # Clean parent folder of files if empty
