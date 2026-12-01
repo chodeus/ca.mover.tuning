@@ -62,7 +62,10 @@ for tool in rsync move; do
     run_moves
     array_is
     cache_is sh sh/t sh/t/e sh/t/f.txt sh/t/s.txt
-    counter MOVEDFILES 0
+    # what its notice reports as would be moved/synced
+    counter MOVEDFILES 2
+    counter MOVEDFOLDERS 1
+    counter MOVEDSIZE 4
     log_has "$([ "$tool" = move ] && echo 'TEST MODE: Would move using Unraid move utility' || echo 'TEST MODE: Would Move using rsync utility')"
     # Unraid's move would take the folder itself, so only rsync's would be left for the walk; the synced file keeps the
     # parent either way

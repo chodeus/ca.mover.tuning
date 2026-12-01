@@ -239,9 +239,8 @@ unraid_notify() {
     #
     # In Moved Only mode, suppress success/warning when nothing moved, exit the function
     if [[ "$NOTIFY" == "movedOnly" ]] && [[ "$flag" == "success" || "$flag" == "warning" ]]; then
-        # a real run counts what was moved; test mode has only the plan
+        # what was moved, or in test mode what would be
         local moved=$((MOVEDFILES + MOVEDFOLDERS))
-        [ "$TESTMODE" = "yes" ] && moved=$((TOTALFILES + TOTALFOLDERS))
         if [[ "$moved" -eq 0 ]]; then
             mvDebuglogger "Moved Only notify mode activated. No files were moved, and notifications are disabled." "Notify Mode"
             return 0 # Do not process success messages
@@ -2086,6 +2085,8 @@ syncRecordNote() {
         # a copy gone again, or one rsync reported an error for ($2), is left out, so a later run syncs it again
         [ "$2" = 0 ] || return 0
         line=$(stat -c '%s|%.9Y|%.9Z' "$DESTINATION/$1" 2>/dev/null) || return 0
+        # a copy another writer changed since the arrival check is not the sync's: left out, so a later run checks it
+        [ "${line%%.*}" = "$(stat -c '%s|%Y' "$SOURCE/$1" 2>/dev/null)" ] || return 0
         line="+$line|$key"
         ;;
     "move "*)
@@ -2677,6 +2678,8 @@ installNoReplace() {
     for f in "${present[@]}"; do
         rel=${f#"$SOURCE/./"}
         if [ -e "$DESTINATION/$rel" ] && same_copy "$SOURCE/$rel" "$DESTINATION/$rel"; then
+            # an earlier run stopped after linking it can have left its temporary copy beside it
+            installSweep "$DESTINATION/${rel%/*}"
             have+=("$rel")
             continue
         fi
@@ -2723,16 +2726,17 @@ installStop() {
     exit 143
 }
 
-# whether a folder on the destination on the way to name $1 is a link, which installLink follows and rsync replaces; but
-# for ontoPrimary, whose mkdir refuses one, also anything but a folder there or at a folder row's $1: rsync replaces it
+# whether the destination holds a link or anything but a folder on the way to name $1, or at a folder row's $1, which
+# HELD_AT then names: installLink follows a link, rsync replaces either, and installMkdir cannot make a folder there
 placeHeld() {
     local p=$DESTINATION rest=${1%/*}/
     [ "$FILETYPE" = f ] || rest=$1/
     while [ -n "$rest" ]; do
         p+=/${rest%%/*}
         rest=${rest#*/}
+        HELD_AT=$p
         [ ! -L "$p" ] || return 0
-        ontoPrimary || [ ! -e "$p" ] || [ -d "$p" ] || return 0
+        [ ! -e "$p" ] || [ -d "$p" ] || return 0
     done
     return 1
 }
@@ -2744,14 +2748,8 @@ presentHeld() {
     return 1
 }
 
-# what a run logs for a name of the row that placeHeld leaves where it is
-heldReason() {
-    if [ "$FILETYPE" = f ]; then
-        echo "Left where it is, as a folder on its way on the primary is a link, which the mover does not follow"
-    else
-        echo "Left where it is, as the primary holds a file or a link at its place or that of a folder on its way"
-    fi
-}
+# what a run logs for a name of the row that placeHeld, just called on it, leaves where it is
+heldReason() { echo "Left where it is, as the primary holds a file or a link at $(qp "$HELD_AT"), where the mover needs a folder"; }
 
 # installNoReplace's link of name $1 to its filesystem's copy (tmp_of), made first; ln refuses a name something holds
 installLink() {
@@ -3394,7 +3392,11 @@ processTheMoves() {
 
             # the sync row of a chain has nothing to sync unless its staged move delivered every name
             if [ "$ACTION" = "sync unattended to secondary" ] && [ -z "${STAGED_OK[$chain_key]}" ]; then
-                mvlogger "Not syncing $SYNCED_FILES: its move to the primary did not complete"
+                if [ "$TESTMODE" = yes ]; then
+                    mvlogger "TEST MODE: Would not sync $SYNCED_FILES: its move to the primary would be left"
+                else
+                    mvlogger "Not syncing $SYNCED_FILES: its move to the primary did not complete"
+                fi
                 # names already gone when the staged move ran were never the mover's to move
                 gone=${STAGED_VANISHED[$chain_key]:-0}
                 failed=$(( (NBFILES > 0 ? NBFILES : 1) - gone ))
@@ -3409,7 +3411,9 @@ processTheMoves() {
             # sync's to replace
             if [ "$ACTION" = "sync unrecorded from primary" ] && differentTargets && [ ${#DIFFERS[@]} -gt 0 ]; then
                 for rel in "${DIFFERS[@]}"; do
-                    listDiffer "Not synchronized: a different file or a link is already at $(qp "$DESTINATION/$rel") or at a folder on its way; move it aside to synchronize this file"
+                    at=$DESTINATION/$rel
+                    ! placeHeld "$rel" || at=$HELD_AT
+                    listDiffer "Not synchronized: a different file or a link is already at $(qp "$at"); move it aside to synchronize $(qp "$SOURCE/$rel")"
                 done
                 leftForDiffer SYNCCONFLICTFILES "$GONE"
                 continue
@@ -3505,27 +3509,29 @@ processTheMoves() {
                 keptForDiffer
                 continue
             fi
-            # test mode notes what a real move takes off the source: every file, and with Unraid's move a folder
-            # its rmdir would take, as move leaves any other; but not a name the arrival check below leaves for placeHeld
-            if [ "$TESTMODE" = "yes" ]; then
+            # test mode: a row a real run leaves whole for placeHeld moves nothing, and its held names say why; otherwise
+            # it notes what a real move takes off the source: every file, and with Unraid's move a folder its rmdir
+            # would take, as move leaves any other
+            names=${#SYNCED_FILES_ARR[@]}
+            arrived=$names
+            if [ "$TESTMODE" = "yes" ] && ! byUnraidMove && towardPrimary && presentHeld; then
+                arrived=0
                 for f in "${present[@]}"; do
                     rel=${f#"$SOURCE/./"}
-                    if ! byUnraidMove && towardPrimary && placeHeld "$rel"; then
-                        mvlogger "TEST MODE: $(heldReason): $(qp "$SOURCE/$rel")"
-                    elif [[ "$ACTION" =~ "move" ]] && { [ "$FILETYPE" = "f" ] || [ "$MOVE_FILES_TOOL" = "move" ]; }; then
-                        f=${f//\/.\//\/}
-                        [ "$FILETYPE" = "f" ] || would_rmdir "$f" && TEST_GONE[$f]=1
-                    fi
+                    ! placeHeld "$rel" || mvlogger "TEST MODE: $(heldReason): $(qp "$SOURCE/$rel")"
+                done
+            elif [ "$TESTMODE" = "yes" ] && [[ "$ACTION" =~ "move" ]] && { [ "$FILETYPE" = "f" ] || [ "$MOVE_FILES_TOOL" = "move" ]; }; then
+                for f in "${present[@]}"; do
+                    f=${f//\/.\//\/}
+                    [ "$FILETYPE" = "f" ] || would_rmdir "$f" && TEST_GONE[$f]=1
                 done
             fi
 
-            # a dry run counts every name as done; a real run counts only verified arrivals below
-            names=${#SYNCED_FILES_ARR[@]}
-            arrived=$names
+            # a dry run counts every name of a row it did not leave as done; a real run counts only verified arrivals
             vanished=0
             tool_error=0
             # names no longer waiting on the source: arrived, or already gone before their turn
-            left=$names
+            left=$arrived
             # Unraid move exits 0 even when it fails or skips an existing target, so check every name
             if [ "$TESTMODE" != "yes" ]; then
                 arrived=0
@@ -3566,25 +3572,25 @@ processTheMoves() {
                 # rsync never gets a name that was already gone, so any exit code is its own error, except 24 when names vanished mid-transfer
                 if [ "$rc" != 0 ] && ! { [ "$rc" = 24 ] && [ "$vanished" -gt 0 ]; }; then tool_error=1; fi
                 for rel in "${noted[@]}"; do syncRecordNote "$rel" "$tool_error"; done
-                # the group's bytes count as moved once no name is left on the source and one arrived: until then
-                # its space was not freed, and a group that was entirely gone moved nothing
-                if [ "$STAGE_ROW" = 0 ]; then
-                    [ "$FILETYPE" = "f" ] && [ "$arrived" -gt 0 ] && MOVEDFILES=$((MOVEDFILES + arrived))
-                    [ "$FILETYPE" = "d" ] && [ "$arrived" -gt 0 ] && MOVEDFOLDERS=$((MOVEDFOLDERS + 1))
-                    [ "$FILETYPE" = "f" ] && [ "$arrived" -gt 0 ] && [ "$left" = "$names" ] && MOVEDSIZE=$((MOVEDSIZE + FILESIZE))
-                    [ "$FILETYPE" = "f" ] && VANISHEDFILES=$((VANISHEDFILES + vanished))
-                    [ "$FILETYPE" = "d" ] && VANISHEDFOLDERS=$((VANISHEDFOLDERS + vanished))
-                    if [ "$names" -eq 0 ]; then
-                        not_moved
-                    elif [ "$left" != "$names" ]; then
-                        # vanished names are counted apart above, so the failure notice lists only real failures
-                        not_moved "$((names - left))"
-                    elif [ "$tool_error" = 1 ]; then
-                        # every name arrived or was gone, yet rsync reported an error: hold the sync mark and report it apart
-                        not_moved 0 0
-                        [ "$FILETYPE" = "f" ] && TOOLERRORFILES=$((TOOLERRORFILES + arrived))
-                        [ "$FILETYPE" = "d" ] && [ "$arrived" -gt 0 ] && TOOLERRORFOLDERS=$((TOOLERRORFOLDERS + 1))
-                    fi
+            fi
+            # the group's bytes count as moved once no name is left on the source and one arrived: until then
+            # its space was not freed, and a group that was entirely gone moved nothing
+            if [ "$STAGE_ROW" = 0 ]; then
+                [ "$FILETYPE" = "f" ] && [ "$arrived" -gt 0 ] && MOVEDFILES=$((MOVEDFILES + arrived))
+                [ "$FILETYPE" = "d" ] && [ "$arrived" -gt 0 ] && MOVEDFOLDERS=$((MOVEDFOLDERS + 1))
+                [ "$FILETYPE" = "f" ] && [ "$arrived" -gt 0 ] && [ "$left" = "$names" ] && MOVEDSIZE=$((MOVEDSIZE + FILESIZE))
+                [ "$FILETYPE" = "f" ] && VANISHEDFILES=$((VANISHEDFILES + vanished))
+                [ "$FILETYPE" = "d" ] && VANISHEDFOLDERS=$((VANISHEDFOLDERS + vanished))
+                if [ "$names" -eq 0 ]; then
+                    not_moved
+                elif [ "$left" != "$names" ]; then
+                    # vanished names are counted apart above, so the failure notice lists only real failures
+                    not_moved "$((names - left))"
+                elif [ "$tool_error" = 1 ]; then
+                    # every name arrived or was gone, yet rsync reported an error: hold the sync mark and report it apart
+                    not_moved 0 0
+                    [ "$FILETYPE" = "f" ] && TOOLERRORFILES=$((TOOLERRORFILES + arrived))
+                    [ "$FILETYPE" = "d" ] && [ "$arrived" -gt 0 ] && TOOLERRORFOLDERS=$((TOOLERRORFOLDERS + 1))
                 fi
             fi
 
@@ -4098,8 +4104,8 @@ start() {
     mvlogger "$(titleLine 'WE ARE DONE !' '*')"
 
     if [ "$TESTMODE" = "yes" ]; then
-        if [ $((TOTALFILES + TOTALFOLDERS)) -gt 0 ]; then
-            unraid_notify "$(translate_text "TEST MODE: A total of %s files and %s folders representing %s would be moved/synced by Mover Tuning plugin. Elapsed time: %s" "$TOTALFILES" "$TOTALFOLDERS" "$(bytes_to_human "$TOTALSIZE")" "$ELAPSED_TIME")" "warning"
+        if [ $((MOVEDFILES + MOVEDFOLDERS)) -gt 0 ]; then
+            unraid_notify "$(translate_text "TEST MODE: A total of %s files and %s folders representing %s would be moved/synced by Mover Tuning plugin. Elapsed time: %s" "$MOVEDFILES" "$MOVEDFOLDERS" "$(bytes_to_human "$MOVEDSIZE")" "$ELAPSED_TIME")" "warning"
         else
             unraid_notify "$(translate_text "TEST MODE: No files would be moved/synced by Mover Tuning plugin. Elapsed time: %s" "$ELAPSED_TIME")" "warning"
         fi

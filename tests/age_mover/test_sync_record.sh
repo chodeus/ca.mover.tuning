@@ -79,7 +79,7 @@ actions "sync unrecorded from primary: sh/c.txt"
 run_moves
 check "the file in its place keeps its content" other "$(cat /mnt/user0/sh/c.txt)"
 recorded
-log_has 'Not synchronized: a different file or a link is already at "/mnt/user0/sh/c.txt" or at a folder on its way; move it aside to synchronize this file'
+log_has 'Not synchronized: a different file or a link is already at "/mnt/user0/sh/c.txt"; move it aside to synchronize "/mnt/cache/sh/c.txt"'
 log_lacks 'Synchronizing'
 counter SYNCCONFLICTFILES 1
 counter NOTMOVEDFILES 0
@@ -99,8 +99,8 @@ run_moves
 check "the file at the folder's place keeps its content" other "$(cat /mnt/user0/sh/p)"
 check "the link at the folder's place stays" "$T/elsewhere" "$(readlink /mnt/user0/sh/q)"
 check "nothing lands through the link" "" "$(ls -A "$T/elsewhere")"
-log_has 'Not synchronized: a different file or a link is already at "/mnt/user0/sh/p/a.txt" or at a folder on its way'
-log_has 'Not synchronized: a different file or a link is already at "/mnt/user0/sh/q/b.txt" or at a folder on its way'
+log_has 'Not synchronized: a different file or a link is already at "/mnt/user0/sh/p"; move it aside to synchronize "/mnt/cache/sh/p/a.txt"'
+log_has 'Not synchronized: a different file or a link is already at "/mnt/user0/sh/q"; move it aside to synchronize "/mnt/cache/sh/q/b.txt"'
 log_lacks 'Synchronizing'
 recorded
 counter SYNCCONFLICTFILES 2
@@ -117,11 +117,38 @@ actions "sync unrecorded from primary: sh/d.txt"
 run_moves
 check "the link stays" "$T/nothing" "$(readlink /mnt/user0/sh/d.txt)"
 check "nothing lands through the link" no "$([ -e "$T/nothing" ] && echo yes || echo no)"
-log_has 'Not synchronized: a different file or a link is already at "/mnt/user0/sh/d.txt" or at a folder on its way'
+log_has 'Not synchronized: a different file or a link is already at "/mnt/user0/sh/d.txt"; move it aside to synchronize "/mnt/cache/sh/d.txt"'
 log_lacks 'Synchronizing'
 recorded
 counter SYNCCONFLICTFILES 1
 counter SYNCFAILED 0
+
+begin "test mode counts as would-be synchronized only the files it would synchronize" synchronizeCache yes testmode yes
+mk cache sh/c.txt sh/e.txt
+old sh/c.txt sh/e.txt
+mkdir -p /mnt/user0/sh
+printf 'other\n' >/mnt/user0/sh/c.txt
+plan sh/c.txt sh/e.txt
+actions "sync unrecorded from primary: sh/c.txt
+sync unrecorded from primary: sh/e.txt"
+run_moves
+log_has 'Not synchronized: a different file or a link is already at "/mnt/user0/sh/c.txt"; move it aside to synchronize "/mnt/cache/sh/c.txt"'
+counter SYNCCONFLICTFILES 1
+counter MOVEDFILES 1
+counter MOVEDSIZE 2
+
+begin "a copy that no longer matches its source when the sync notes it is left out of the record" synchronizeCache yes
+mk cache sh/n.txt sh/m.txt
+mkdir -p /mnt/user0/sh "${SYNC_RECORD%/*}"
+cp -p /mnt/cache/sh/n.txt /mnt/cache/sh/m.txt /mnt/user0/sh/
+printf 'another writer\n' >>/mnt/user0/sh/m.txt
+(
+    SOURCE=/mnt/cache DESTINATION=/mnt/user0 ACTION="sync from primary" FILETYPE=f SYNC_RECORD_OK=yes
+    syncRecordNote sh/n.txt 0
+    syncRecordNote sh/m.txt 0
+)
+check "the changes hold the matching copy alone" "+$(stat -c '%s|%.9Y|%.9Z' /mnt/user0/sh/n.txt)|user0/sh/n.txt" \
+    "$(cat "$SYNC_RECORD.changes")"
 
 begin "the log lists the first names left for a different file in their place, then how many more" synchronizeCache yes
 mk cache sh/l/1.txt sh/l/2.txt sh/l/3.txt

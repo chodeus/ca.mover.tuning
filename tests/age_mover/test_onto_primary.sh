@@ -185,18 +185,6 @@ run_moves
 cache_is sh sh/p sh/p/q sh/p/q/f.txt
 check "the folders' mode, owner and date" "$want" "$(stat -c '%a %u:%g %Y' /mnt/cache/sh/p /mnt/cache/sh/p/q)"
 
-start "a file on the primary at the place of a folder the move needs is kept"
-mk disk1 sh/p/f.txt
-mkdir -p /mnt/cache/sh
-printf 'keep\n' >/mnt/cache/sh/p
-row 'move from secondary' f sh/p/f.txt | list
-run_moves
-check "the primary's file keeps its content" keep "$(cat /mnt/cache/sh/p)"
-holds disk1 sh sh/p sh/p/f.txt
-log_has "mkdir: cannot create directory '/mnt/cache/sh/p': File exists"
-log_has 'Did not arrive: "/mnt/disk1/sh/p/f.txt"'
-counter NOTMOVEDFILES 1
-
 for tool in rsync move; do
     start "a dangling link at the name on the primary is kept ($tool)" movefilesTool "$tool"
     mk disk1 sh/p/f.txt
@@ -257,7 +245,7 @@ for case in 'move from secondary|rsync' 'sync from secondary|rsync' 'sync from s
         log_lacks 'which the mover does not follow'
         log_has 'Still on the source after the move: "/mnt/disk1/sh/p/f.txt"'
     else
-        log_has 'Left where it is, as a folder on its way on the primary is a link, which the mover does not follow: "/mnt/disk1/sh/p/f.txt"'
+        log_has 'Left where it is, as the primary holds a file or a link at "/mnt/cache/sh", where the mover needs a folder: "/mnt/disk1/sh/p/f.txt"'
     fi
     counter MOVEDFILES 0
 done
@@ -270,9 +258,38 @@ for action in 'move from secondary' 'sync from secondary'; do
     row "$action" f sh/p/f.txt | list
     run_moves
     holds disk1 sh sh/p sh/p/f.txt
-    log_has 'TEST MODE: Left where it is, as a folder on its way on the primary is a link, which the mover does not follow: "/mnt/disk1/sh/p/f.txt"'
+    log_has 'TEST MODE: Left where it is, as the primary holds a file or a link at "/mnt/cache/sh", where the mover needs a folder: "/mnt/disk1/sh/p/f.txt"'
     log_lacks 'Would delete'
+    counter MOVEDFILES 0
 done
+
+for mode in no yes; do
+    start "a file row onto the primary$([ $mode = yes ] && echo ', in test mode,') keeps a file at a folder's place on its way" \
+        movefilesTool rsync testmode $mode cleanFolders yes
+    mk disk1 sh/p/f.txt
+    mkdir -p /mnt/cache/sh
+    printf 'keep\n' >/mnt/cache/sh/p
+    row 'move from secondary' f sh/p/f.txt | list
+    run_moves
+    holds disk1 sh sh/p sh/p/f.txt
+    check "the primary's file keeps its content" keep "$(cat /mnt/cache/sh/p)"
+    log_has "$([ $mode = yes ] && echo 'TEST MODE: ')Left where it is, as the primary holds a file or a link at \"/mnt/cache/sh/p\", where the mover needs a folder: \"/mnt/disk1/sh/p/f.txt\""
+    log_lacks 'Would delete'
+    log_lacks 'mkdir'
+    counter MOVEDFILES 0
+    [ $mode = yes ] || counter NOTMOVEDFILES 1
+done
+
+start "test mode leaves a staged file's sync when a link on its way on the primary holds its move" synchronizeCache yes testmode yes
+mk other sh/x/f.txt
+mkdir -p /mnt/disk1/sh
+ln -s /mnt/disk1/sh /mnt/cache/sh
+{ row 'move unattended to primary' f sh/x/f.txt; row 'sync unattended to secondary' f sh/x/f.txt; } | list
+run_moves
+log_has 'TEST MODE: Left where it is, as the primary holds a file or a link at "/mnt/cache/sh", where the mover needs a folder: "/mnt/other/sh/x/f.txt"'
+log_has 'TEST MODE: Would not sync "/mnt/cache/./sh/x/f.txt" : its move to the primary would be left'
+log_lacks 'Would Sync'
+counter MOVEDFILES 0
 
 # a link's own size is its target's length, and touch -h sets its date: here both match the source's
 for action in 'move from secondary' 'sync from secondary'; do
@@ -360,8 +377,8 @@ for case in 'move from secondary|rsync' 'sync from secondary|rsync' 'sync from s
     check "the link stays" /mnt/disk1/sh/c "$(readlink /mnt/cache/sh/c)"
     cache_is sh sh/a sh/a/e sh/b sh/c
     holds disk1 sh sh/a sh/a/e sh/b sh/b/e sh/c sh/c/e
-    for f in a/e b/e c/e; do
-        log_has "Left where it is, as the primary holds a file or a link at its place or that of a folder on its way: \"/mnt/disk1/sh/$f\""
+    for f in a/e:a/e b/e:b c/e:c; do
+        log_has "Left where it is, as the primary holds a file or a link at \"/mnt/cache/sh/${f#*:}\", where the mover needs a folder: \"/mnt/disk1/sh/${f%:*}\""
     done
     dlog_lacks 'Rsync cmd'
 done
@@ -409,6 +426,18 @@ check "the link's target keeps its content" x "$(cat /mnt/cache/sh/o.txt)"
 log_count 1 'a temporary copy an earlier run left'
 log_has 'Removed "/mnt/cache/sh/p/.ca.mover.tuning.Ab12Cd", a temporary copy an earlier run left'
 counter MOVEDFILES 3
+
+start "a move onto the primary whose file is already there removes a temporary copy an earlier run left beside it"
+mk disk1 sh/p/f.txt
+mkdir -p /mnt/cache/sh/p
+cp -p /mnt/disk1/sh/p/f.txt /mnt/cache/sh/p/f.txt
+ln /mnt/cache/sh/p/f.txt /mnt/cache/sh/p/.ca.mover.tuning.Ab12Cd
+row 'move from secondary' f sh/p/f.txt | list
+run_moves
+cache_is sh sh/p sh/p/f.txt
+check "the source is gone" no "$([ -e /mnt/disk1/sh/p/f.txt ] && echo yes || echo no)"
+log_has 'Removed "/mnt/cache/sh/p/.ca.mover.tuning.Ab12Cd", a temporary copy an earlier run left'
+counter MOVEDFILES 1
 
 # last: the run's copy watcher outlives a stopped run here, as the test shell stands in for the run's pid. The stand-in's
 # helper renames itself, or copyPids would hold it as the copy; its sleep must not hold logged's pipe open
