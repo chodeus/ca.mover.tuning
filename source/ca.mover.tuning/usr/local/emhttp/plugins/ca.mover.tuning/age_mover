@@ -2744,6 +2744,15 @@ presentHeld() {
     return 1
 }
 
+# what a run logs for a name of the row that placeHeld leaves where it is
+heldReason() {
+    if [ "$FILETYPE" = f ]; then
+        echo "Left where it is, as a folder on its way on the primary is a link, which the mover does not follow"
+    else
+        echo "Left where it is, as the primary holds a file or a link at its place or that of a folder on its way"
+    fi
+}
+
 # installNoReplace's link of name $1 to its filesystem's copy (tmp_of), made first; ln refuses a name something holds
 installLink() {
     local d=$DESTINATION/${1%/*} dev install_tmp err
@@ -3497,11 +3506,16 @@ processTheMoves() {
                 continue
             fi
             # test mode notes what a real move takes off the source: every file, and with Unraid's move a folder
-            # its rmdir would take, as move leaves any other
-            if [ "$TESTMODE" = "yes" ] && [[ "$ACTION" =~ "move" ]] && { [ "$FILETYPE" = "f" ] || [ "$MOVE_FILES_TOOL" = "move" ]; }; then
+            # its rmdir would take, as move leaves any other; but not a name the arrival check below leaves for placeHeld
+            if [ "$TESTMODE" = "yes" ]; then
                 for f in "${present[@]}"; do
-                    f=${f//\/.\//\/}
-                    [ "$FILETYPE" = "f" ] || would_rmdir "$f" && TEST_GONE[$f]=1
+                    rel=${f#"$SOURCE/./"}
+                    if ! byUnraidMove && towardPrimary && placeHeld "$rel"; then
+                        mvlogger "TEST MODE: $(heldReason): $(qp "$SOURCE/$rel")"
+                    elif [[ "$ACTION" =~ "move" ]] && { [ "$FILETYPE" = "f" ] || [ "$MOVE_FILES_TOOL" = "move" ]; }; then
+                        f=${f//\/.\//\/}
+                        [ "$FILETYPE" = "f" ] || would_rmdir "$f" && TEST_GONE[$f]=1
+                    fi
                 done
             fi
 
@@ -3523,8 +3537,7 @@ processTheMoves() {
                         reason="Gone from the source before its turn"
                     # Unraid's move takes its own way there
                     elif ! byUnraidMove && towardPrimary && placeHeld "$rel"; then
-                        reason="Left where it is, as a folder on its way on the primary is a link, which the mover does not follow"
-                        [ "$FILETYPE" = f ] || reason="Left where it is, as the primary holds a file or a link at its place or that of a folder on its way"
+                        reason=$(heldReason)
                     elif [ ! -e "$DESTINATION/$rel" ]; then
                         reason="Did not arrive"
                     # a synced file counts only when the copy matches: rsync --archive keeps size and mtime

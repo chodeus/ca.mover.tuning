@@ -262,6 +262,18 @@ for case in 'move from secondary|rsync' 'sync from secondary|rsync' 'sync from s
     counter MOVEDFILES 0
 done
 
+for action in 'move from secondary' 'sync from secondary'; do
+    start "test mode names a file a $action leaves for a link on its way on the primary, and keeps its folder" testmode yes \
+        cleanFolders yes
+    mk disk1 sh/p/f.txt
+    ln -s /mnt/disk1/sh /mnt/cache/sh
+    row "$action" f sh/p/f.txt | list
+    run_moves
+    holds disk1 sh sh/p sh/p/f.txt
+    log_has 'TEST MODE: Left where it is, as a folder on its way on the primary is a link, which the mover does not follow: "/mnt/disk1/sh/p/f.txt"'
+    log_lacks 'Would delete'
+done
+
 # a link's own size is its target's length, and touch -h sets its date: here both match the source's
 for action in 'move from secondary' 'sync from secondary'; do
     start "a $action keeps a link at the name on the primary whose own size and date match the source"
@@ -408,8 +420,8 @@ standin rsync "case \"\$*\" in *.ca.mover.tuning.*) p=\$PPID
     echo $$ >'$PAUSEFILE'
     ( printf helper >/proc/self/comm; until grep -qF 'Paused: the copy waits for Resume' '$MOVER_LOG'; do sleep 0.1; done; kill -TERM \$p ) </dev/null >/dev/null 2>&1 &
     sleep 10 2>/dev/null ;; esac"
-# lifts the pause, so a run that waits for its copy still ends
-( sleep 15; rm -f "$PAUSEFILE" ) &
+# lifts the pause, so a run that waits for its copy still ends; the kill below leaves its sleep, which must not hold a pipe
+( sleep 15; rm -f "$PAUSEFILE" ) </dev/null >/dev/null 2>&1 &
 watchdog=$!
 t0=$SECONDS
 run_moves 'processTheMoves did not return'
