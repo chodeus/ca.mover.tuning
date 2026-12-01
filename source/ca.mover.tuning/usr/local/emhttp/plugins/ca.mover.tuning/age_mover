@@ -2608,7 +2608,7 @@ not_moved() {
 # whether file $2 is a copy of file $1 as rsync --archive leaves one: same size and mtime, and no link, whose own may match
 same_copy() { [ -f "$2" ] && [ ! -L "$2" ] && [ "$(stat -c '%s %Y' "$1" 2>/dev/null)" = "$(stat -c '%s %Y' "$2" 2>/dev/null)" ]; }
 
-# the names of the row (SYNCED_FILES_ARR) whose place on the destination holds a different file or a link, or whose way
+# the names of the row (SYNCED_FILES_ARR) whose place on the destination holds something else (a file, folder or link), or whose way
 # meets placeHeld but ontoPrimary (installNoReplace checks that), in DIFFERS; GONE counts the names gone from the source
 differentTargets() {
     local f rel
@@ -2627,7 +2627,7 @@ differentTargets() {
     done
 }
 
-# logs line $1 for a name left for a different file in its place, up to DIFFER_LIST_MAX names a run
+# logs line $1 for a name left for something else in its place, up to DIFFER_LIST_MAX names a run
 listDiffer() {
     DIFFERNAMES=$((DIFFERNAMES + 1))
     [ "$DIFFERNAMES" -gt "$DIFFER_LIST_MAX" ] || mvlogger "$1"
@@ -3469,13 +3469,13 @@ processTheMoves() {
                 continue
             fi
 
-            # synced for want of a recorded copy: a different file or a link at a name's place or on its way is not the
+            # synced for want of a recorded copy: something else at a name's place or on its way is not the
             # sync's to replace
             if [ "$ACTION" = "sync unrecorded from primary" ] && differentTargets && [ ${#DIFFERS[@]} -gt 0 ]; then
                 for rel in "${DIFFERS[@]}"; do
                     at=$DESTINATION/$rel
                     ! placeHeld "$rel" || at=$HELD_AT
-                    listDiffer "Not synchronized: a different file or a link is already at $(qp "$at"); move it aside to synchronize $(qp "$SOURCE/$rel")"
+                    listDiffer "Not synchronized: something else is already at $(qp "$at"); move it aside to synchronize $(qp "$SOURCE/$rel")"
                 done
                 leftForDiffer SYNCCONFLICTFILES "$GONE"
                 continue
@@ -3893,7 +3893,7 @@ processTheMoves() {
     trap - TERM HUP INT
     for top in "${TOP_FOLDERS[@]}"; do cleanTopFolder "$top"; done
     if [ "$DIFFERNAMES" -gt "$DIFFER_LIST_MAX" ]; then
-        mvlogger "Also left for a different file or a link in their place or on their way: $((DIFFERNAMES - DIFFER_LIST_MAX)) more names, not listed"
+        mvlogger "Also left for something else in their place or on their way: $((DIFFERNAMES - DIFFER_LIST_MAX)) more names, not listed"
     fi
     if [ "$SYNC_RECORD_OK" = yes ] && ! syncRecordMerge; then
         mvlogger "Warning: cannot update the sync record $(qp "$SYNC_RECORD"): the next run tries again"
@@ -4214,7 +4214,7 @@ start() {
             mvlogger "$VANISHEDFILES files and $VANISHEDFOLDERS folders were gone from the source before their turn."
         fi
         if [ "$SYNCCONFLICTFILES" -gt 0 ]; then
-            mvlogger_t "%s files were not synchronized: synchronizing them would replace a different file or a link on the secondary storage. If Mover Tuning logs its actions, its log shows what is in the way, for up to 100 names a run." "warning" "$SYNCCONFLICTFILES"
+            mvlogger_t "%s files were not synchronized: something else is already in their place on the secondary storage. If Mover Tuning logs its actions, its log shows what is in the way, for up to 100 names a run." "warning" "$SYNCCONFLICTFILES"
         fi
         if [ "$PRIMARYCONFLICTFILES" -gt 0 ]; then
             mvlogger_t "%s files were not moved or synchronized to the primary storage: something else is already in their place there, and the share shows that. If Mover Tuning logs its actions, its log shows what is in the way, for up to 100 names a run." "warning" "$PRIMARYCONFLICTFILES"

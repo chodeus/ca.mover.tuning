@@ -7,7 +7,7 @@
 
 %s files and %s folders representing %s could not be movedsynced by Mover Tuning plugin=Mover Tuning 插件未能移动/同步 %s 个文件和 %s 个文件夹，共 %s。
 %s files and %s folders were movedsynced, but rsync reported errors for them If Mover Tuning logs its actions, its log has the errors=%s 个文件和 %s 个文件夹已移动/同步，但 rsync 报告了错误。如果 Mover Tuning 记录其操作，日志中有这些错误。
-%s files were not synchronized synchronizing them would replace a different file or a link on the secondary storage If Mover Tuning logs its actions, its log shows what is in the way, for up to 100 names a run=%s 个文件未同步：同步它们会替换次存储上的另一个文件或链接。如果 Mover Tuning 记录其操作，日志会显示是什么挡住了它们，每次运行最多 100 个名称。
+%s files were not synchronized something else is already in their place on the secondary storage If Mover Tuning logs its actions, its log shows what is in the way, for up to 100 names a run=%s 个文件未同步：次存储上它们的位置已有其他内容。如果 Mover Tuning 记录其操作，日志会显示是什么挡住了它们，每次运行最多 100 个名称。
 %s files were not moved or synchronized to the primary storage something else is already in their place there, and the share shows that If Mover Tuning logs its actions, its log shows what is in the way, for up to 100 names a run=%s 个文件未移动或同步到主存储：那里的相同位置已有其他内容，共享显示的是该内容。如果 Mover Tuning 记录其操作，日志会显示是什么挡住了它们，每次运行最多 100 个名称。
 Action=操作
 a file is hidden under it stop writes to the share, zfs unmount %s, move anything in %s aside, zfs mount %s, then move it back into %s without replacing a file already there keep both copies and compare them=其下有文件被遮盖：停止向该共享写入，运行 zfs unmount %s，将 %s 中的所有内容移到别处，运行 zfs mount %s，然后移回 %s，不要覆盖其中已有的文件：保留两份副本并加以比较
@@ -460,7 +460,7 @@ Youre welcome 😊 Thanks for using=不客气！😊 感谢使用！
 <ul>
   <li><strong>仅</strong>运行后仍留在缓存池中的<strong>文件</strong>会被<strong>同步</strong>。</li>
   <li>文件在上次同步后被修改时会同步；无论其日期如何，Mover 尚未记录它的副本（例如被重命名的文件，或以旧日期复制进来的新文件），或它与已记录的副本不再一致（例如被旧日期文件替换的文件；开启“使用状态更改时间（CTIME）”或“使用访问时间（ATIME）”时，只能发现大小的变化）时，也会同步。没有记录时（例如首次运行，或重启后的首次运行），它会把每个文件检查一次；这次运行可能与重新同步一样耗时。如果运行开始时无法读取记录，这次运行只按日期选择文件（重新同步时选择全部文件），且不记录任何内容；如果运行期间无法更新记录，这次运行仍会同步已选择的文件，但不再记录，之后的运行会再次检查这些文件。</li>
-  <li>仅因没有已记录副本而同步的文件，绝不会替换次存储上已在其位置、或在其路径上某个文件夹位置的另一个文件或链接：它保持原样；如果 Mover Tuning 记录其操作，日志会列出它（每次运行最多列出 100 个名称，其余只给出数量）。将次存储上的那个文件或链接移走即可同步该文件。</li>
+  <li>仅因没有已记录副本而同步的文件，绝不会替换次存储上已在其位置、或在其路径上某个文件夹位置的其他内容：它保持原样；如果 Mover Tuning 记录其操作，日志会列出它（每次运行最多列出 100 个名称，其余只给出数量）。将次存储上挡路的内容移走即可同步该文件。</li>
   <li>设置年龄过滤后，新文件要等到超过过滤天数后才首次同步。</li>
   <li>在主存储上删除或重命名已同步的文件，会在次存储上留下旧副本，它会再次出现在共享中。</li>
 </ul>

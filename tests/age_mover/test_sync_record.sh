@@ -79,12 +79,24 @@ actions "sync unrecorded from primary: sh/c.txt"
 run_moves
 check "the file in its place keeps its content" other "$(cat /mnt/user0/sh/c.txt)"
 recorded
-log_has 'Not synchronized: a different file or a link is already at "/mnt/user0/sh/c.txt"; move it aside to synchronize "/mnt/cache/sh/c.txt"'
+log_has 'Not synchronized: something else is already at "/mnt/user0/sh/c.txt"; move it aside to synchronize "/mnt/cache/sh/c.txt"'
 log_lacks 'Synchronizing'
 counter SYNCCONFLICTFILES 1
 counter NOTMOVEDFILES 0
 counter SYNCFAILED 0
 counter REMAINING_CACHE_FILES 0
+
+begin "a folder in its place on the secondary storage, which a direct write can leave, is left as it is" synchronizeCache yes
+mk cache sh/c.txt
+old sh/c.txt
+mkdir -p /mnt/user0/sh/c.txt
+plan sh/c.txt
+actions "sync unrecorded from primary: sh/c.txt"
+run_moves
+array_is sh sh/c.txt
+recorded
+log_has 'Not synchronized: something else is already at "/mnt/user0/sh/c.txt"; move it aside to synchronize "/mnt/cache/sh/c.txt"'
+counter SYNCCONFLICTFILES 1
 
 begin "a file or a link at the place of a folder on the way on the secondary storage is left as it is" synchronizeCache yes
 mk cache sh/p/a.txt sh/q/b.txt
@@ -99,8 +111,8 @@ run_moves
 check "the file at the folder's place keeps its content" other "$(cat /mnt/user0/sh/p)"
 check "the link at the folder's place stays" "$T/elsewhere" "$(readlink /mnt/user0/sh/q)"
 check "nothing lands through the link" "" "$(ls -A "$T/elsewhere")"
-log_has 'Not synchronized: a different file or a link is already at "/mnt/user0/sh/p"; move it aside to synchronize "/mnt/cache/sh/p/a.txt"'
-log_has 'Not synchronized: a different file or a link is already at "/mnt/user0/sh/q"; move it aside to synchronize "/mnt/cache/sh/q/b.txt"'
+log_has 'Not synchronized: something else is already at "/mnt/user0/sh/p"; move it aside to synchronize "/mnt/cache/sh/p/a.txt"'
+log_has 'Not synchronized: something else is already at "/mnt/user0/sh/q"; move it aside to synchronize "/mnt/cache/sh/q/b.txt"'
 log_lacks 'Synchronizing'
 recorded
 counter SYNCCONFLICTFILES 2
@@ -117,7 +129,7 @@ actions "sync unrecorded from primary: sh/d.txt"
 run_moves
 check "the link stays" "$T/nothing" "$(readlink /mnt/user0/sh/d.txt)"
 check "nothing lands through the link" no "$([ -e "$T/nothing" ] && echo yes || echo no)"
-log_has 'Not synchronized: a different file or a link is already at "/mnt/user0/sh/d.txt"; move it aside to synchronize "/mnt/cache/sh/d.txt"'
+log_has 'Not synchronized: something else is already at "/mnt/user0/sh/d.txt"; move it aside to synchronize "/mnt/cache/sh/d.txt"'
 log_lacks 'Synchronizing'
 recorded
 counter SYNCCONFLICTFILES 1
@@ -132,7 +144,7 @@ plan sh/c.txt sh/e.txt
 actions "sync unrecorded from primary: sh/c.txt
 sync unrecorded from primary: sh/e.txt"
 run_moves
-log_has 'Not synchronized: a different file or a link is already at "/mnt/user0/sh/c.txt"; move it aside to synchronize "/mnt/cache/sh/c.txt"'
+log_has 'Not synchronized: something else is already at "/mnt/user0/sh/c.txt"; move it aside to synchronize "/mnt/cache/sh/c.txt"'
 counter SYNCCONFLICTFILES 1
 counter MOVEDFILES 1
 counter MOVEDSIZE 2
@@ -157,14 +169,14 @@ mkdir -p /mnt/user0/sh/l
 for n in 1 2 3; do printf 'other\n' >/mnt/user0/sh/l/$n.txt; done
 plan sh/l/1.txt sh/l/2.txt sh/l/3.txt
 DIFFER_LIST_MAX=2 run_moves
-log_count 2 'Not synchronized: a different file or a link is already at'
-log_has 'Also left for a different file or a link in their place or on their way: 1 more names, not listed'
+log_count 2 'Not synchronized: something else is already at'
+log_has 'Also left for something else in their place or on their way: 1 more names, not listed'
 counter SYNCCONFLICTFILES 3
 # the next run, with two of them
 fresh synchronizeCache yes
 plan sh/l/1.txt sh/l/2.txt
 DIFFER_LIST_MAX=2 run_moves
-log_count 2 'Not synchronized: a different file or a link is already at'
+log_count 2 'Not synchronized: something else is already at'
 log_lacks 'Also left for'
 
 begin "a recorded file not changed since the last sync stays as it is" synchronizeCache yes
@@ -290,7 +302,7 @@ rm /mnt/cache/sh/g/c.txt
 run_moves
 array_is sh sh/g sh/g/a.txt sh/g/b.txt
 check "the file at the second name keeps its content" other "$(cat /mnt/user0/sh/g/b.txt)"
-log_count 1 'Not synchronized: a different file or a link is already at'
+log_count 1 'Not synchronized: something else is already at'
 recorded user0/sh/g/a.txt
 counter SYNCCONFLICTFILES 2
 counter VANISHEDFILES 1
