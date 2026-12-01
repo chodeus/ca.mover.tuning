@@ -191,6 +191,14 @@ touch -d "$OLD" /mnt/cache/sh/e
 plan sh/e
 actions "keep on primary: sh/e"
 
+begin "a folder in place of a recorded file syncs by date only" synchronizeCache yes
+mkdir -p /mnt/cache/sh/e /mnt/user0/sh "$T/record"
+touch -d "$OLD" /mnt/cache/sh/e
+printf 'its old copy\n' >/mnt/user0/sh/e
+line_of sh/e >"$SYNC_RECORD"
+plan sh/e
+actions "keep on primary: sh/e"
+
 begin "a file at the sync size limit syncs neither by date nor for want of a copy" synchronizeCache yes
 mk cache sh/big.txt sh/new.txt
 old sh/big.txt

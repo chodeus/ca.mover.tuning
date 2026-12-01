@@ -2151,7 +2151,8 @@ decideMoveActions() {
         function share_syncs(share, t, size) { return may_sync(share, size) && (t >= sync_mark[share] - sync_window[share] || RESYNCHRONIZECACHE == "yes" || copy_changed(share, size, t)) }
         # the list holds ctimes or atimes for a share with those settings on, so only the size can be compared then
         function copy_changed(share, size, t,   r, k) {
-            if (!use_record || !((k = record_key()) in recorded)) return 0
+            # a folder syncs by date only: a key it matches is that of a file once at its place
+            if ($12 != "f" || !use_record || !((k = record_key()) in recorded)) return 0
             split(recorded[k], r, "|")
             return r[1] != size || (list_mtime[share] && r[2] != t)
         }
