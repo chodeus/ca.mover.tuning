@@ -336,7 +336,7 @@ mk other sh/a.txt
 ln /mnt/other/sh/a.txt /mnt/other/sh/b.txt
 mkdir -p "$T/record"
 # only this stand-in goes afterwards: $T/bin holds the shared ones, first on PATH
-printf '#!/bin/bash\ncase " $* " in *" /mnt/other/sh/a.txt "*) printf "more\\n" >>/mnt/other/sh/b.txt ;; esac\nexec /bin/rm "$@"\n' >"$T/bin/rm"
+printf '#!/bin/bash\n/bin/rm "$@" || exit\ncase " $* " in *" /mnt/other/sh/a.txt "*) printf "more\\n" >>/mnt/other/sh/b.txt ;; esac\n' >"$T/bin/rm"
 chmod 755 "$T/bin/rm"
 hash -r
 for r in 'move unattended to primary' 'sync unattended to secondary'; do row "$r" f sh/a.txt; row "$r" f sh/b.txt; done | list

@@ -2717,10 +2717,11 @@ installNoReplace() {
     [ "$removed" -gt 0 ] || for rel in "${!linked[@]}"; do
         [ -e "$SOURCE/$rel" ] && ! same_copy "$SOURCE/$rel" "$DESTINATION/$rel" &&
             [ "$(stat -c '%d:%i %s %.9Y' -- "$DESTINATION/$rel" 2>/dev/null)" = "${linked[$rel]}" ] || continue
+        # an outdated copy never counts as arrived, whether it goes or stays (open, or its removal failed)
+        unset 'linked[$rel]'
         # the in-use check a move makes of its source; a writer that opens the copy after it is every unlink's window
         if [ "$MOVE_IN_USE" != yes ] && filesInUse "$DESTINATION/$rel"; then
             mvlogger "Changed while being copied, and its copy on the primary is in use, so both stay: $(qp "$SOURCE/$rel")"
-            unset 'linked[$rel]'
             continue
         fi
         logged rm -f -- "$DESTINATION/$rel" && mvlogger "Changed while being copied, left for a later run: $(qp "$SOURCE/$rel")"

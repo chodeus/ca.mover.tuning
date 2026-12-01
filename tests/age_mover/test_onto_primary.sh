@@ -598,6 +598,21 @@ log_has 'its move to the primary did not complete'
 counter MOVEDFILES 0
 counter NOTMOVEDFILES 1
 
+start "a staged move whose outdated copy cannot be taken off the primary after its source changed is not synced" synchronizeCache yes
+mk other sh/x/f.txt
+for r in 'move unattended to primary' 'sync unattended to secondary'; do row "$r" f sh/x/f.txt; done | list
+changing_ln /mnt/other/sh/x/f.txt
+err="rm: cannot remove '/mnt/cache/sh/x/f.txt': Read-only file system"
+standin rm "case \" \$* \" in *' /mnt/cache/sh/x/f.txt '*) echo \"$err\" >&2; exit 1 ;; esac"
+run_moves
+check "the outdated copy stays on the primary" x "$(paste -sd' ' /mnt/cache/sh/x/f.txt 2>&1)"
+check "the source keeps the change" "x more" "$(paste -sd' ' /mnt/other/sh/x/f.txt)"
+array_is
+log_has "$err"
+log_has 'its move to the primary did not complete'
+counter MOVEDFILES 0
+counter NOTMOVEDFILES 1
+
 start "two staged chains of one path from two unattended pools stay apart, and the one that reached the primary is synced" synchronizeCache yes
 mk other sh/x.txt
 mkdir -p /mnt/other2/sh && printf 'longer\n' >/mnt/other2/sh/x.txt
