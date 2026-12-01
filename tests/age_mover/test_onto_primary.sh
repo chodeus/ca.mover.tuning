@@ -197,17 +197,19 @@ log_has "mkdir: cannot create directory '/mnt/cache/sh/p': File exists"
 log_has 'Did not arrive: "/mnt/disk1/sh/p/f.txt"'
 counter NOTMOVEDFILES 1
 
-start "a dangling link at the name on the primary is kept"
-mk disk1 sh/p/f.txt
-mkdir -p /mnt/cache/sh/p
-ln -s /nowhere /mnt/cache/sh/p/f.txt
-row 'move from secondary' f sh/p/f.txt | list
-run_moves
-check "the link still points where it did" /nowhere "$(readlink /mnt/cache/sh/p/f.txt)"
-cache_is sh sh/p sh/p/f.txt
-holds disk1 sh sh/p sh/p/f.txt
-log_has 'Left where it is: "/mnt/disk1/sh/p/f.txt" differs from the file already at "/mnt/cache/sh/p/f.txt"'
-counter PRIMARYCONFLICTFILES 1
+for tool in rsync move; do
+    start "a dangling link at the name on the primary is kept ($tool)" movefilesTool "$tool"
+    mk disk1 sh/p/f.txt
+    mkdir -p /mnt/cache/sh/p
+    ln -s /nowhere /mnt/cache/sh/p/f.txt
+    row 'move from secondary' f sh/p/f.txt | list
+    run_moves
+    check "the link still points where it did" /nowhere "$(readlink /mnt/cache/sh/p/f.txt)"
+    cache_is sh sh/p sh/p/f.txt
+    holds disk1 sh sh/p sh/p/f.txt
+    log_has 'Left where it is: "/mnt/disk1/sh/p/f.txt" differs from the file already at "/mnt/cache/sh/p/f.txt"'
+    counter PRIMARYCONFLICTFILES 1
+done
 
 start "folders whose mode, owner or date cannot be set leave the file moved, with the error counted"
 mk disk1 sh/p/f.txt

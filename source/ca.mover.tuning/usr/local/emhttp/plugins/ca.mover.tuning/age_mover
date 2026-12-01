@@ -2604,15 +2604,17 @@ not_moved() {
 # whether file $2 is a copy of file $1 as rsync --archive leaves one: same size and mtime, and no link, whose own may match
 same_copy() { [ -f "$2" ] && [ ! -L "$2" ] && [ "$(stat -c '%s %Y' "$1" 2>/dev/null)" = "$(stat -c '%s %Y' "$2" 2>/dev/null)" ]; }
 
-# the names of the row (SYNCED_FILES_ARR) whose place on the destination holds a different file, in DIFFERS; GONE counts the
-# names gone from the source
+# the names of the row (SYNCED_FILES_ARR) whose place on the destination holds a different file or a link, or whose way
+# meets placeHeld but ontoPrimary (installNoReplace checks that), in DIFFERS; GONE counts the names gone from the source
 differentTargets() {
     local f rel
     DIFFERS=() GONE=0
     for f in "${SYNCED_FILES_ARR[@]}"; do
         rel=${f#"$SOURCE/./"}
         if [ ! -e "$SOURCE/$rel" ]; then GONE=$((GONE + 1)); continue; fi
-        [ ! -e "$DESTINATION/$rel" ] || same_copy "$SOURCE/$rel" "$DESTINATION/$rel" || DIFFERS+=("$rel")
+        if ! ontoPrimary && placeHeld "$rel"; then DIFFERS+=("$rel"); continue; fi
+        [ ! -e "$DESTINATION/$rel" ] && [ ! -L "$DESTINATION/$rel" ] ||
+            same_copy "$SOURCE/$rel" "$DESTINATION/$rel" || DIFFERS+=("$rel")
     done
 }
 
@@ -2718,8 +2720,8 @@ installStop() {
     exit 143
 }
 
-# whether a folder on the primary on the way to name $1 of a row there is a link, where a copy would land, maybe on the
-# source; for a folder row also anything but a folder there or at $1, which rsync would replace
+# whether a folder on the destination on the way to name $1 is a link, which installLink follows and rsync replaces; but
+# for ontoPrimary, whose mkdir refuses one, also anything but a folder there or at a folder row's $1: rsync replaces it
 placeHeld() {
     local p=$DESTINATION rest=${1%/*}/
     [ "$FILETYPE" = f ] || rest=$1/
@@ -2727,7 +2729,7 @@ placeHeld() {
         p+=/${rest%%/*}
         rest=${rest#*/}
         [ ! -L "$p" ] || return 0
-        [ "$FILETYPE" = f ] || [ ! -e "$p" ] || [ -d "$p" ] || return 0
+        ontoPrimary || [ ! -e "$p" ] || [ -d "$p" ] || return 0
     done
     return 1
 }
@@ -3378,10 +3380,11 @@ processTheMoves() {
                 continue
             fi
 
-            # synced for want of a recorded copy: a different file already at a name's place is not the sync's to replace
+            # synced for want of a recorded copy: a different file or a link at a name's place or on its way is not the
+            # sync's to replace
             if [ "$ACTION" = "sync unrecorded from primary" ] && differentTargets && [ ${#DIFFERS[@]} -gt 0 ]; then
                 for rel in "${DIFFERS[@]}"; do
-                    listDiffer "Not synchronized, a different file is already at $(qp "$DESTINATION/$rel"): move one of the two aside to synchronize it"
+                    listDiffer "Not synchronized: a different file or a link is already at $(qp "$DESTINATION/$rel") or at a folder on its way; move it aside to synchronize this file"
                 done
                 leftForDiffer SYNCCONFLICTFILES "$GONE"
                 continue
@@ -3761,7 +3764,7 @@ processTheMoves() {
     trap - TERM HUP INT
     for top in "${TOP_FOLDERS[@]}"; do cleanTopFolder "$top"; done
     if [ "$DIFFERNAMES" -gt "$DIFFER_LIST_MAX" ]; then
-        mvlogger "Also left for a different file already in their place: $((DIFFERNAMES - DIFFER_LIST_MAX)) more names, not listed"
+        mvlogger "Also left for a different file or a link in their place or on their way: $((DIFFERNAMES - DIFFER_LIST_MAX)) more names, not listed"
     fi
     if [ "$SYNC_RECORD_OK" = yes ] && ! syncRecordMerge; then
         mvlogger "Warning: cannot update the sync record $(qp "$SYNC_RECORD"): the next run tries again"
