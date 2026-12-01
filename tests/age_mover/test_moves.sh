@@ -98,6 +98,18 @@ for tool in rsync move; do
     log_has 'Synchronizing  "/mnt/cache/./sh/x/f.txt"  to  "/mnt/user0/"'
     log_has 'Set last sync date in config file/s: 1767323045 = 2026-01-02T030405'
 
+    begin "test mode counts an unattended file its staged move would deliver, as a real run does ($tool)" movefilesTool "$tool" synchronizeCache yes testmode yes
+    mk other sh/x/f.txt
+    { row 'move unattended to primary' f sh/x/f.txt; row 'sync unattended to secondary' f sh/x/f.txt; } | list
+    run_moves
+    holds other sh sh/x sh/x/f.txt
+    check "nothing on the primary" no "$([ -e /mnt/cache/sh/x/f.txt ] && echo yes || echo no)"
+    counter MOVEDFILES 1
+    counter VANISHEDFILES 0
+    counter NOTMOVEDFILES 0
+    log_lacks 'Gone from the source before its turn'
+    log_lacks 'Would not sync'
+
     begin "a different file on the primary is replaced by no move or sync from the secondary ($tool)" movefilesTool "$tool"
     mk disk1 sh/p/f.txt sh/p/g.txt
     { row 'move from secondary' f sh/p/f.txt; row 'sync from secondary' f sh/p/g.txt; } | list

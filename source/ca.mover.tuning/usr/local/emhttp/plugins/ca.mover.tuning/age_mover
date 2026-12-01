@@ -2041,7 +2041,7 @@ holdPartialHardlinks() {
 }
 
 # the record the planner reads, with the changes a stopped run left applied; SYNC_RECORD_OK=no when it cannot be read or
-# updated: the run then syncs by date only, and records nothing
+# updated: the planner then picks files without it, and the run records nothing
 syncRecordLoad() {
     local dir=${SYNC_RECORD%/*}
     SYNC_RECORD_OK=yes
@@ -2054,7 +2054,7 @@ syncRecordLoad() {
         { [ ! -e "$SYNC_RECORD" ] || [ -f "$SYNC_RECORD" ]; } && syncRecordMerge && return
     fi
     SYNC_RECORD_OK=no
-    mvlogger "Warning: cannot read or update the sync record $(qp "$SYNC_RECORD"): this run syncs by date only, and records nothing"
+    mvlogger "Warning: cannot read or update the sync record $(qp "$SYNC_RECORD"): this run does not use it to pick files, and records nothing"
 }
 
 # applies the changes file ("+" and a record line, or "-" and a key; a key's last line wins) to the record, through a temporary file
@@ -3232,6 +3232,8 @@ processTheMoves() {
     local -A HANDLED_LINKS=()
     local -A GONE_BEFORE=()
     local -A TEST_GONE=()
+    # files a test-mode move would have put on its destination, for a later row of its chain
+    local -A TEST_THERE=()
     local -A CHARGED_BYTES=()
     local -A STAGED_OK=()
     local -A STAGED_VANISHED=()
@@ -3461,7 +3463,7 @@ processTheMoves() {
             present=()
             GONE_BEFORE=()
             for f in "${SYNCED_FILES_ARR[@]}"; do
-                if [ -e "${f//\/.\//\/}" ]; then present+=("$f"); else GONE_BEFORE[$f]=1; fi
+                if [ -e "${f//\/.\//\/}" ] || [ -n "${TEST_THERE[${f//\/.\//\/}]}" ]; then present+=("$f"); else GONE_BEFORE[$f]=1; fi
             done
 
             rc=0
@@ -3543,6 +3545,7 @@ processTheMoves() {
                         mvlogger "TEST MODE: Would stay on the source, as Unraid's move does not replace $(qp "$DESTINATION/$rel"): $(qp "$SOURCE/$rel")"
                         continue
                     fi
+                    [ "$FILETYPE" != f ] || TEST_THERE[$DESTINATION/$rel]=1
                     f=${f//\/.\//\/}
                     [ "$FILETYPE" = "f" ] || would_rmdir "$f" && TEST_GONE[$f]=1
                 done

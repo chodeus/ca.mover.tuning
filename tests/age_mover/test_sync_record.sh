@@ -344,7 +344,7 @@ old sh/u.txt
 # a file where the record's folder must be
 : >"$T/record"
 plan sh/u.txt sh/v.txt
-log_has "Warning: cannot read or update the sync record \"$SYNC_RECORD\": this run syncs by date only, and records nothing"
+log_has "Warning: cannot read or update the sync record \"$SYNC_RECORD\": this run does not use it to pick files, and records nothing"
 actions "keep on primary: sh/u.txt
 sync from primary: sh/v.txt"
 run_moves
