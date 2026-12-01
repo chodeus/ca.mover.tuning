@@ -160,6 +160,17 @@ for tool in rsync move; do
             counter MOVEDFILES 2
             counter NOTMOVEDFILES 0
         fi
+
+        begin "a sync from the array that fills the primary leaves a different unattended file where it is (testmode $mode, $tool)" movefilesTool "$tool" testmode "$mode" synchronizeCache yes
+        mk disk1 sh/p/f.txt
+        mkdir -p /mnt/other/sh/p && printf 'longer\n' >/mnt/other/sh/p/f.txt
+        for r in 'sync from secondary' 'move unattended to primary' 'sync unattended to secondary'; do row "$r" f sh/p/f.txt; done | list
+        run_moves
+        holds other sh sh/p sh/p/f.txt
+        array_is
+        log_has 'Left where it is: "/mnt/other/sh/p/f.txt" differs from what is already at "/mnt/cache/sh/p/f.txt"'
+        counter MOVEDFILES 1
+        counter PRIMARYCONFLICTFILES 1
     done
 
     begin "a different file on the primary is replaced by no move or sync from the secondary ($tool)" movefilesTool "$tool"

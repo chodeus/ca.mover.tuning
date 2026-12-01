@@ -15,6 +15,23 @@ start() {
     hash -r
     begin "$@"
 }
+# changing_ln <source> [written|held]: an ln that first appends "more" to the source; after a link, written appends
+# "written" to the new name, and held keeps it open in a process whose pid goes to $T/holder
+changing_ln() {
+    {
+        printf '#!/bin/bash\nprintf "more\\n" >>%q\n%q "$@" || exit\n' "$1" "$(PATH=${PATH#"$T/bin:"} command -v ln)"
+        # shellcheck disable=SC2016 # the stand-in expands its own $*, $@ and $!
+        case $2 in
+        written) echo 'case " $* " in *" -T "*) printf "written\n" >>"${@: -1}" ;; esac' ;;
+        held)
+            printf 'case " $* " in *" -T "*) sleep 60 9<"${@: -1}" >/dev/null 2>&1 & echo $! >%q\n' "$T/holder"
+            echo '    for _ in {1..100}; do [ -e /proc/$!/fd/9 ] && break; sleep 0.05; done ;; esac'
+            ;;
+        esac
+    } >"$T/bin/ln"
+    chmod 755 "$T/bin/ln"
+    hash -r
+}
 
 start "a different file written on the primary during the transfer is kept, for a move and a sync"
 mk disk1 sh/p/f.txt sh/p/g.txt
@@ -245,17 +262,64 @@ for action in 'move from secondary' 'sync from secondary'; do
     start "a $action keeps a copy written on the primary after its link, though its source changed too"
     mk disk1 sh/p/f.txt
     row "$action" f sh/p/f.txt | list
-    printf '#!/bin/bash\nprintf "more\\n" >>/mnt/disk1/sh/p/f.txt\n%q "$@" || exit\ncase " $* " in *" -T "*) printf "written\\n" >>"${@: -1}" ;; esac\n' \
-        "$(PATH=${PATH#"$T/bin:"} command -v ln)" >"$T/bin/ln"
-    chmod 755 "$T/bin/ln"
-    hash -r
+    changing_ln /mnt/disk1/sh/p/f.txt written
     run_moves
     check "the primary keeps what was written to it" "x written" "$(paste -sd' ' /mnt/cache/sh/p/f.txt)"
     check "the source keeps the change" "x more" "$(paste -sd' ' /mnt/disk1/sh/p/f.txt)"
     log_lacks 'Changed while being copied'
     counter MOVEDFILES 0
     counter NOTMOVEDFILES 1
+
+    for inuse in no yes; do
+        start "a $action keeps a copy open on the primary though its source changed as it was linked, unless in-use files move ($inuse)" moveInUse "$inuse"
+        mk disk1 sh/p/f.txt
+        row "$action" f sh/p/f.txt | list
+        changing_ln /mnt/disk1/sh/p/f.txt held
+        run_moves
+        kill "$(cat "$T/holder")" 2>/dev/null
+        rm -f "$T/holder"
+        check "the source keeps the change" "x more" "$(paste -sd' ' /mnt/disk1/sh/p/f.txt)"
+        if [ "$inuse" = no ]; then
+            check "the open copy stays on the primary" x "$(paste -sd' ' /mnt/cache/sh/p/f.txt 2>&1)"
+            log_has 'Changed while being copied, and its copy on the primary is in use, so both stay: "/mnt/disk1/sh/p/f.txt"'
+            log_lacks 'left for a later run'
+        else
+            cache_is sh sh/p
+            log_has 'Changed while being copied, left for a later run: "/mnt/disk1/sh/p/f.txt"'
+        fi
+        counter MOVEDFILES 0
+        counter NOTMOVEDFILES 1
+    done
 done
+
+for mode in no yes; do
+    start "a link group whose copies on the primary are separate files stays on the secondary, as linking them would replace one (testmode $mode)" testmode "$mode"
+    mk disk1 sh/l/a.txt
+    ln /mnt/disk1/sh/l/a.txt /mnt/disk1/sh/l/b.txt
+    mkdir -p /mnt/cache/sh/l
+    cp -p /mnt/disk1/sh/l/a.txt /mnt/cache/sh/l/a.txt
+    cp -p /mnt/disk1/sh/l/a.txt /mnt/cache/sh/l/b.txt
+    for n in a b; do row 'move from secondary' f "sh/l/$n.txt"; done | list
+    run_moves
+    holds disk1 sh sh/l sh/l/a.txt sh/l/b.txt
+    check "the primary's copies stay separate" "1 1" "$(stat -c %h /mnt/cache/sh/l/a.txt /mnt/cache/sh/l/b.txt | paste -sd' ')"
+    log_has 'Left where they are, as their copies on the primary are separate files, not hardlinks of one: "/mnt/disk1/./sh/l/a.txt" "/mnt/disk1/./sh/l/b.txt"'
+    counter MOVEDFILES 0
+    counter NOTMOVEDFILES 2
+done
+
+start "a link group whose copies on the primary are already one file leaves the secondary"
+mk disk1 sh/l/a.txt
+ln /mnt/disk1/sh/l/a.txt /mnt/disk1/sh/l/b.txt
+mkdir -p /mnt/cache/sh/l
+cp -p /mnt/disk1/sh/l/a.txt /mnt/cache/sh/l/a.txt
+ln /mnt/cache/sh/l/a.txt /mnt/cache/sh/l/b.txt
+for n in a b; do row 'move from secondary' f "sh/l/$n.txt"; done | list
+run_moves
+holds disk1 sh sh/l
+check "the primary's names stay one file" "2 2" "$(stat -c %h /mnt/cache/sh/l/a.txt /mnt/cache/sh/l/b.txt | paste -sd' ')"
+log_lacks 'Left where they are'
+counter MOVEDFILES 2
 
 start "the folders a move makes on the primary take the source's mode, owner and date"
 mk disk1 sh/p/q/f.txt
@@ -460,6 +524,55 @@ array_is sh sh/x sh/x/a.txt sh/x/b.txt
 links 2 sh/x/a.txt
 # one more over the first run's
 counter MOVEDFILES 3
+
+start "a staged move whose copy was written on the primary while its source changed is not synced, and both stay" synchronizeCache yes
+mk other sh/x/f.txt
+for r in 'move unattended to primary' 'sync unattended to secondary'; do row "$r" f sh/x/f.txt; done | list
+changing_ln /mnt/other/sh/x/f.txt written
+run_moves
+check "the primary keeps what was written to it" "x written" "$(paste -sd' ' /mnt/cache/sh/x/f.txt)"
+check "the source keeps the change" "x more" "$(paste -sd' ' /mnt/other/sh/x/f.txt)"
+array_is
+log_has 'Still on the source after the move: "/mnt/other/sh/x/f.txt"'
+log_has 'its move to the primary did not complete'
+counter MOVEDFILES 0
+counter NOTMOVEDFILES 1
+
+start "a staged move whose copy stays open on the primary after its source changed is not synced" synchronizeCache yes
+mk other sh/x/f.txt
+for r in 'move unattended to primary' 'sync unattended to secondary'; do row "$r" f sh/x/f.txt; done | list
+changing_ln /mnt/other/sh/x/f.txt held
+run_moves
+kill "$(cat "$T/holder")" 2>/dev/null
+rm -f "$T/holder"
+check "the open copy stays on the primary" x "$(paste -sd' ' /mnt/cache/sh/x/f.txt 2>&1)"
+check "the source keeps the change" "x more" "$(paste -sd' ' /mnt/other/sh/x/f.txt)"
+array_is
+log_has 'and its copy on the primary is in use, so both stay: "/mnt/other/sh/x/f.txt"'
+log_has 'its move to the primary did not complete'
+counter MOVEDFILES 0
+counter NOTMOVEDFILES 1
+
+start "two staged chains of one path from two unattended pools stay apart, and the one that reached the primary is synced" synchronizeCache yes
+mk other sh/x.txt
+mkdir -p /mnt/other2/sh && printf 'longer\n' >/mnt/other2/sh/x.txt
+touch -d @1700000000 /mnt/other/sh/x.txt /mnt/other2/sh/x.txt
+i=$(stat -c %i /mnt/other/sh/x.txt)
+{
+    for r in 'move unattended to primary' 'sync unattended to secondary'; do row "$r" f sh/x.txt; done
+    # the second pool's chain as the planner lists it, with the first's inode number, which two filesystems can share
+    printf 'cache|sh|yes|1700000000|7|0|0|0|1|%s|move unattended to primary|/mnt/other2|/mnt/cache|f|sh/x.txt\n' "$i"
+    printf 'cache|sh|yes|1700000000|7|0|0|0|1|%s|sync unattended to secondary|/mnt/cache|/mnt/user0|f|sh/x.txt\n' "$i"
+} | list
+run_moves
+holds other sh
+holds other2 sh sh/x.txt
+cache_is sh sh/x.txt
+array_is sh sh/x.txt
+check "the array has the first pool's file" x "$(cat /mnt/user0/sh/x.txt)"
+log_has 'Left where it is: "/mnt/other2/sh/x.txt" differs from what is already at "/mnt/cache/sh/x.txt"'
+counter MOVEDFILES 1
+counter PRIMARYCONFLICTFILES 1
 
 # a link's own size is its target's length, and touch -h sets its date: here both match the source's
 for action in 'move from secondary' 'sync from secondary'; do
