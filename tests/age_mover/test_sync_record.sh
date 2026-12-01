@@ -322,13 +322,15 @@ recorded user0/sh/s.txt
 begin "a staged link group records the name that left the unattended storage, not the one that changed and stayed" synchronizeCache yes
 mk other sh/a.txt
 ln /mnt/other/sh/a.txt /mnt/other/sh/b.txt
-mkdir -p "$T/record" "$T/bin"
+mkdir -p "$T/record"
+# only this stand-in goes afterwards: $T/bin holds the shared ones, first on PATH
 printf '#!/bin/bash\ncase " $* " in *" /mnt/other/sh/a.txt "*) printf "more\\n" >>/mnt/other/sh/b.txt ;; esac\nexec /bin/rm "$@"\n' >"$T/bin/rm"
 chmod 755 "$T/bin/rm"
+hash -r
 for r in 'move unattended to primary' 'sync unattended to secondary'; do row "$r" f sh/a.txt; row "$r" f sh/b.txt; done | list
 SYNC_RECORD_OK=yes
-PATH="$T/bin:$PATH" run_moves
-rm -rf "$T/bin"
+run_moves
+rm -f "$T/bin/rm"
 hash -r
 holds other sh sh/b.txt
 array_is sh sh/a.txt sh/b.txt
