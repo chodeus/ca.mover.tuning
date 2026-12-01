@@ -478,28 +478,20 @@ log_has 'TEST MODE: Would not sync "/mnt/cache/./sh/x/f.txt" : its move to the p
 log_lacks 'Would Sync'
 counter MOVEDFILES 0
 
-start "a staged move whose closing folder step fails keeps its source and syncs, and the next run takes the source" synchronizeCache yes
+start "a staged move whose closing folder step fails removes its source, as its file arrived, and its sync reports the rsync error" synchronizeCache yes
 mk other sh/x/f.txt
 { row 'move unattended to primary' f sh/x/f.txt; row 'sync unattended to secondary' f sh/x/f.txt; } | list
 standin rsync 'case " $* " in *" --dirs "*) exit 23 ;; esac'
 run_moves
-holds other sh sh/x sh/x/f.txt
+rm -f "$T/bin/rsync"
+hash -r
+holds other sh sh/x
 cache_is sh sh/x sh/x/f.txt
 array_is sh sh/x sh/x/f.txt
 log_lacks 'Not syncing'
-counter MOVEDFILES 0
-counter TOOLERRORFILES 0
-counter NOTMOVEDFILES 1
-rm -f "$T/bin/rsync"
-hash -r
-# the planner gives both rows of a chain the unattended file's inode
-i=$(stat -c %i /mnt/other/sh/x/f.txt)
-{ row 'move unattended to primary' f sh/x/f.txt; row 'sync unattended to secondary' f sh/x/f.txt '' "$i"; } | list
-run_moves
-check "the source is gone" no "$([ -e /mnt/other/sh/x/f.txt ] && echo yes || echo no)"
-cache_is sh sh/x sh/x/f.txt
-array_is sh sh/x sh/x/f.txt
 counter MOVEDFILES 1
+counter TOOLERRORFILES 1
+counter NOTMOVEDFILES 0
 
 # the stand-in changes the group's file after the check that let a.txt go, before its removal
 start "a staged link group changed after one name left the source is synced as it was copied, and the changed name stays" synchronizeCache yes
@@ -543,6 +535,40 @@ array_is sh sh/x sh/x/a.txt sh/x/b.txt
 links 2 sh/x/a.txt
 # one more over the first run's
 counter MOVEDFILES 2
+
+# b.txt's link fails, as on a pool that filled after the copy; a source removed would leave b.txt to move later on its own
+err="ln: failed to create hard link '/mnt/cache/sh/x/b.txt': No space left on device"
+start "a link group with a name that cannot be linked on the primary keeps every source, though another name's copy is there"
+mk disk1 sh/x/a.txt
+ln /mnt/disk1/sh/x/a.txt /mnt/disk1/sh/x/b.txt
+mkdir -p /mnt/cache/sh/x
+cp -p /mnt/disk1/sh/x/a.txt /mnt/cache/sh/x/a.txt
+{ row 'move from secondary' f sh/x/a.txt; row 'move from secondary' f sh/x/b.txt; } | list
+standin ln "case \"\${*: -1}\" in */b.txt) echo \"$err\" >&2; exit 1 ;; esac"
+run_moves
+holds disk1 sh sh/x sh/x/a.txt sh/x/b.txt
+check "the secondary keeps the group" 2 "$(stat -c %h /mnt/disk1/sh/x/a.txt)"
+cache_is sh sh/x sh/x/a.txt
+log_has "$err"
+log_has 'Still on the source after the move: "/mnt/disk1/sh/x/a.txt"'
+log_has 'Did not arrive: "/mnt/disk1/sh/x/b.txt"'
+counter MOVEDFILES 0
+counter NOTMOVEDFILES 2
+
+start "a staged link group with a name that cannot be linked on the primary keeps every source and is not synced" synchronizeCache yes
+mk other sh/x/a.txt
+ln /mnt/other/sh/x/a.txt /mnt/other/sh/x/b.txt
+for r in 'move unattended to primary' 'sync unattended to secondary'; do row "$r" f sh/x/a.txt; row "$r" f sh/x/b.txt; done | list
+standin ln "case \"\${*: -1}\" in */b.txt) echo \"$err\" >&2; exit 1 ;; esac"
+run_moves
+holds other sh sh/x sh/x/a.txt sh/x/b.txt
+check "the unattended storage keeps the group" 2 "$(stat -c %h /mnt/other/sh/x/a.txt)"
+cache_is sh sh/x sh/x/a.txt
+array_is
+log_has "$err"
+log_has 'its move to the primary did not complete'
+counter MOVEDFILES 0
+counter NOTMOVEDFILES 2
 
 start "a staged move whose copy was written on the primary while its source changed is not synced, and both stay" synchronizeCache yes
 mk other sh/x/f.txt

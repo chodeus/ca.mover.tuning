@@ -2675,8 +2675,9 @@ logged() {
 
 # Copies an ontoPrimary row's present names, never over a file: per filesystem, a temporary copy linked to each missing
 # name (DIFFERS: those a different file took meanwhile); a move then removes matching sources, none if DIFFERS has one
+# or installLink failed on one
 installNoReplace() {
-    local f rel rc=0 removed=0 need=() have=() dirs=()
+    local f rel rc=0 lrc=0 removed=0 need=() have=() dirs=()
     local -A seen=() tmp_of=() linked=()
     DIFFERS=() INSTALL_TMPS=()
     ! presentHeld || return 1
@@ -2693,7 +2694,8 @@ installNoReplace() {
     done
     if [ ${#need[@]} -gt 0 ]; then
         trap installStop TERM HUP INT
-        for rel in "${need[@]}"; do installLink "$rel" || rc=$?; done
+        for rel in "${need[@]}"; do installLink "$rel" || lrc=$?; done
+        rc=$lrc
         logged rm -f -- "${INSTALL_TMPS[@]}"
         trap - TERM HUP INT
         # the folders as rsync --relative leaves them, with the source's mode, owner and date; never where a file is
@@ -2703,8 +2705,8 @@ installNoReplace() {
         [ ${#dirs[@]} -eq 0 ] ||
             logged rsync --archive --xattrs --relative --no-recursive --dirs "${dirs[@]}" "$DESTINATION/" || rc=1
     fi
-    # a staged move's failed step keeps every source: its sync row skips a group with a name missing on the primary
-    if [[ "$ACTION" =~ "move" ]] && [ ${#DIFFERS[@]} -eq 0 ] && { [ "$rc" = 0 ] || [ "$STAGE_ROW" = 0 ]; }; then
+    # a name installLink failed on keeps every source: the names left would reach the primary later as a separate file
+    if [[ "$ACTION" =~ "move" ]] && [ ${#DIFFERS[@]} -eq 0 ] && [ "$lrc" = 0 ]; then
         # as rsync --remove-source-files: a name changed since its copy stays
         for f in "${present[@]}"; do
             rel=${f#"$SOURCE/./"}
