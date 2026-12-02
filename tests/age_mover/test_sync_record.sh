@@ -52,10 +52,10 @@ on_flash() { mkdir -p "${SYNC_RECORD_FLASH%/*}"; }
 mkdir -p "$T/keepflash"
 printf '#!/bin/sh\ncase "$*" in *%s*) exit 1 ;; esac\nexec %q "$@"\n' "$SYNC_RECORD_FLASH" "$(command -v rm)" >"$T/keepflash/rm"
 chmod 755 "$T/keepflash/rm"
-# a stand-in stat that cannot read eio.txt's copy, as on a failing disk
+# a stand-in stat that cannot read eio.txt's copy, as on a failing disk, and finds back.txt's, as one put back since the scan
 mkdir -p "$T/eiostat"
-printf '#!/bin/bash\ncase "$*" in *"%s") echo "stat: cannot stat %s: Input/output error" >&2; exit 1 ;; esac\nexec -a stat %q "$@"\n' \
-    "%.9Y -- /mnt/user0/sh/eio.txt" "'/mnt/user0/sh/eio.txt'" "$(command -v stat)" >"$T/eiostat/stat"
+printf '#!/bin/bash\ncase "$*" in *"%s") echo "stat: cannot stat %s: Input/output error" >&2; exit 1 ;; *"%s") echo 1; exit ;; esac\nexec -a stat %q "$@"\n' \
+    "%.9Y -- /mnt/user0/sh/eio.txt" "'/mnt/user0/sh/eio.txt'" "%i -- /mnt/user0/sh/back.txt" "$(command -v stat)" >"$T/eiostat/stat"
 chmod 755 "$T/eiostat/stat"
 # the pools as Unraid configures them: the shares' primary and two others
 mkdir -p "$PRUNE_POOLS" && touch "$PRUNE_POOLS"/cache.cfg "$PRUNE_POOLS"/other.cfg "$PRUNE_POOLS"/other2.cfg
@@ -1039,23 +1039,47 @@ counter STALEREMOVED 3
 
 begin "a copy stays while stat cannot check it, or its file on the primary or another pool, and goes when a folder there became a file" synchronizeCache yes
 kept sh/keep.txt
-stale sh/loop/f.txt sh/oloop/f.txt sh/nd/f.txt sh/eio.txt
+stale sh/loop/f.txt sh/oloop/f.txt sh/nd/f.txt sh/eio.txt sh/gl/f.txt
 ln -s loop /mnt/cache/sh/loop
+# a copy [ -e ] cannot see, read as gone by the scan
+rm -r /mnt/user0/sh/gl && ln -s gl /mnt/user0/sh/gl
 mkdir -p /mnt/other/sh
 ln -s oloop /mnt/other/sh/oloop
 : >/mnt/cache/sh/nd
 : | list
 PATH=$T/eiostat:$PATH prune
-array_is sh sh/eio.txt sh/keep.txt sh/loop sh/loop/f.txt sh/oloop sh/oloop/f.txt
-recorded user0/sh/eio.txt user0/sh/keep.txt user0/sh/loop/f.txt user0/sh/oloop/f.txt
+array_is sh sh/eio.txt sh/gl sh/keep.txt sh/loop sh/loop/f.txt sh/oloop sh/oloop/f.txt
+recorded user0/sh/eio.txt user0/sh/gl/f.txt user0/sh/keep.txt user0/sh/loop/f.txt user0/sh/oloop/f.txt
 counter STALEREMOVED 1
-counter STALENOTREMOVED 3
+counter STALENOTREMOVED 4
 # coreutils 9 says "cannot statx"
 for f in cache/sh/loop/f.txt other/sh/oloop/f.txt; do
     log_has "Warning: kept \"/mnt/user0/${f#*/}\", as its file cannot be checked: stat: cannot stat"
     log_has "'/mnt/$f': Too many levels of symbolic links"
 done
 log_has "Warning: kept \"/mnt/user0/sh/eio.txt\", as it cannot be checked: stat: cannot stat '/mnt/user0/sh/eio.txt': Input/output error"
+log_has "Warning: kept \"/mnt/user0/sh/gl/f.txt\", as it cannot be checked: stat: cannot stat"
+log_has "'/mnt/user0/sh/gl/f.txt': Too many levels of symbolic links"
+
+begin "a copy put back since the scan keeps its key, for the next run to check" synchronizeCache yes
+kept sh/keep.txt
+stale sh/back.txt
+rm /mnt/user0/sh/back.txt
+: | list
+PATH=$T/eiostat:$PATH prune
+recorded user0/sh/back.txt user0/sh/keep.txt
+counter STALENOTREMOVED 0
+log_lacks back.txt
+
+begin "a copy that is a link leading nowhere is removed as the copy its sync made" synchronizeCache yes
+kept sh/keep.txt
+ln -s /mnt/cache/sh/dl.txt /mnt/user0/sh/dl.txt
+line_of sh/dl.txt >>"$SYNC_RECORD"
+: | list
+prune
+array_is sh sh/keep.txt
+recorded user0/sh/keep.txt
+counter STALEREMOVED 1
 
 begin "a recorded name that starts with a tab is checked and removed as itself" synchronizeCache yes
 kept sh/gone.txt

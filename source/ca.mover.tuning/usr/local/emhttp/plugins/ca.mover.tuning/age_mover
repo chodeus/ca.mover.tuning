@@ -2298,7 +2298,7 @@ syncRecordPrune() {
             for store in "${stores[@]}"; do
                 if [ -e "$store/$path" ] || [ -L "$store/$path" ]; then continue 2; fi
             done
-            if [ -e "$root/$path" ]; then stale+=("$entry"$'\t'"$path"); else gone+=("$path"); fi
+            if [ -e "$root/$path" ] || [ -L "$root/$path" ]; then stale+=("$entry"$'\t'"$path"); else gone+=("$path"); fi
         done < <(awk -v P="$secondary/$share/" -v KEY="$SYNC_RECORD_KEY" '{ k = $0; sub(KEY, "", k) }
             index(k, P) == 1 { print substr($0, 1, length($0) - length(k) - 1) "\t" substr(k, length(P) + 1) }' "$SYNC_RECORD")
         n=${#stale[@]}
@@ -2314,6 +2314,16 @@ syncRecordPrune() {
             stale=()
         fi
         for path in "${gone[@]}"; do
+            # [ -e ] is false also for a copy stat cannot read: only stat's error tells a copy that is gone
+            syncRecordGone "$path" "$root"
+            case $? in
+            1) continue ;;
+            2)
+                mvlogger "Warning: kept $(qp "$root/$path"), as it cannot be checked: $said"
+                STALENOTREMOVED=$((STALENOTREMOVED + 1))
+                continue
+                ;;
+            esac
             syncRecordPruneUnsave || break
             syncRecordChange "-$secondary/$share/$path" || return
         done
