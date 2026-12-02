@@ -826,12 +826,17 @@ recorded
 counter TOOLERRORFILES 2
 counter SYNCFAILED 1
 
-begin "the free-space warning counts a dated sync's bytes, not those of a sync for want of a recorded copy"
-mkdir -p /mnt/cache/sh
+begin "the free-space warning counts a dated sync's bytes, and a sync for want of a recorded copy's only with no copy there"
+mkdir -p /mnt/cache/sh /mnt/user0/sh
 printf 'four\n' >/mnt/cache/sh/a.txt
+cp -a /mnt/cache/sh/a.txt /mnt/user0/sh/a.txt
 row 'sync unrecorded from primary' f sh/a.txt | list
 (array_disk_space() { echo "disk1 100 2"; } && warnMinimumFreeSpace >/dev/null)
 log_lacks 'Minimum free space'
+rm /mnt/user0/sh/a.txt
+(array_disk_space() { echo "disk1 100 2"; } && warnMinimumFreeSpace >/dev/null)
+log_has 'Warning: [sh] Minimum free space (not set) is below the largest file to move (5 B) and disk1 has 2 B free for 5 B'
+: >"$MOVER_LOG"
 row 'sync from primary' f sh/a.txt | list
 (array_disk_space() { echo "disk1 100 2"; } && warnMinimumFreeSpace >/dev/null)
 log_has 'Warning: [sh] Minimum free space (not set) is below the largest file to move (5 B) and disk1 has 2 B free for 5 B'
