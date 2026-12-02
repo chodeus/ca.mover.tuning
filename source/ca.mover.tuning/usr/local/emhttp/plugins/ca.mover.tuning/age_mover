@@ -2106,11 +2106,19 @@ syncRecordSave() {
     mvlogger "Warning: cannot copy the sync record to $(qp "$SYNC_RECORD_FLASH"): a later run tries again"
 }
 
-# before a run moves a file, whose record lines it drops: its copy on the flash drive still holds them
+# before a run moves a recorded file, whose record lines it drops: its copy on the flash drive still holds them
 syncRecordUnsave() {
     [ "$TESTMODE" != yes ] || return 0
-    awk -F'|' 'FNR > 1 && $11 ~ /^move / && $14 == "f" { found = 1; exit } END { exit !found }' "$MOVER_ACTIONLIST" &&
-        syncRecordDrop
+    # the keys syncRecordNote drops for a move; with a record this run could not read, or an error, any file's move counts
+    awk -F'|' -v KEY="$SYNC_RECORD_KEY" -v ANY="$([ "$SYNC_RECORD_OK" = yes ] || echo 1)" '
+        FILENAME == ARGV[1] { sub(KEY, ""); recorded[$0]; next }
+        FNR > 1 && $11 ~ /^move / && $14 == "f" {
+            p = $15; for (i = 16; i <= NF; i++) p = p "|" $i
+            from = substr($12, 6); if (from ~ /^(disk[0-9]+|user)$/) from = "user0"
+            if (ANY || (from "/" p) in recorded || (substr($13, 6) "/" p) in recorded) { found = 1; exit }
+        }
+        END { exit !found }' "$SYNC_RECORD" "$MOVER_ACTIONLIST" 2>/dev/null
+    [ $? = 1 ] || syncRecordDrop
 }
 
 # removes the record's copy on the flash drive, which holds lines the record dropped

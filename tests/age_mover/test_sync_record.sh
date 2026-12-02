@@ -750,6 +750,46 @@ SYNC_RECORD_OK=yes
 run_moves
 check "the copy is not written again" "$COPIED" "$(stat -c %.9Y "$SYNC_RECORD_FLASH" 2>&1)"
 
+begin "a run that moves only files the record does not name keeps the copy on the flash drive" synchronizeCache yes
+mk cache sh/n.txt
+mk disk1 sh/q.txt
+mkdir -p "$T/record"
+printf '%s\n' '2|1.0|1.0|user0/sh/k.txt' '2|1.0|1.0|user0/sh/n.txt.old' >"$SYNC_RECORD"
+on_flash
+gzip -c "$SYNC_RECORD" >"$SYNC_RECORD_FLASH"
+touch -d '1 hour ago' "$SYNC_RECORD_FLASH"
+COPIED=$(stat -c %.9Y "$SYNC_RECORD_FLASH")
+{ row 'move from primary' f sh/n.txt; row 'move from secondary' f sh/q.txt; } | list
+SYNC_RECORD_OK=yes
+run_moves
+cache_is sh sh/q.txt
+check "the copy is not written again" "$COPIED" "$(stat -c %.9Y "$SYNC_RECORD_FLASH" 2>&1)"
+
+begin "a run that moves a recorded file from an array disk removes the copy on the flash drive, and its end writes one without that file" synchronizeCache yes
+mk disk1 sh/p.txt
+mkdir -p "$T/record"
+printf '%s\n' '2|1.0|1.0|user0/sh/k.txt' '2|1.0|1.0|user0/sh/p.txt' >"$SYNC_RECORD"
+on_flash
+gzip -c "$SYNC_RECORD" >"$SYNC_RECORD_FLASH"
+touch -d '1 hour ago' "$SYNC_RECORD_FLASH"
+row 'move from secondary' f sh/p.txt | list
+SYNC_RECORD_OK=yes
+run_moves
+cache_is sh sh/p.txt
+recorded user0/sh/k.txt
+flash_holds user0/sh/k.txt
+
+begin "a run that could not read the record removes the copy on the flash drive when it moves any file" synchronizeCache yes
+mk cache sh/n.txt
+mkdir -p "$T/record"
+printf '%s\n' '2|1.0|1.0|user0/sh/k.txt' >"$SYNC_RECORD"
+on_flash
+gzip -c "$SYNC_RECORD" >"$SYNC_RECORD_FLASH"
+row 'move from primary' f sh/n.txt | list
+SYNC_RECORD_OK=no
+run_moves
+check "no copy on the flash drive" no "$([ -e "$SYNC_RECORD_FLASH" ] && echo yes || echo no)"
+
 begin "test mode keeps the copy on the flash drive when it moves a file" synchronizeCache yes testmode yes
 mk cache sh/m.txt
 mkdir -p "$T/record"
