@@ -52,10 +52,17 @@ on_flash() { mkdir -p "${SYNC_RECORD_FLASH%/*}"; }
 mkdir -p "$T/keepflash"
 printf '#!/bin/sh\ncase "$*" in *%s*) exit 1 ;; esac\nexec %q "$@"\n' "$SYNC_RECORD_FLASH" "$(command -v rm)" >"$T/keepflash/rm"
 chmod 755 "$T/keepflash/rm"
-# a stand-in stat that cannot read eio.txt's copy, as on a failing disk, and finds back.txt's, as one put back since the scan
+# a stand-in stat that cannot read eio.txt's copy, or moved.txt on pool other2, as on a failing disk, and finds back.txt's,
+# as one put back since the scan
 mkdir -p "$T/eiostat"
-printf '#!/bin/bash\ncase "$*" in *"%s") echo "stat: cannot stat %s: Input/output error" >&2; exit 1 ;; *"%s") echo 1; exit ;; esac\nexec -a stat %q "$@"\n' \
-    "%.9Y -- /mnt/user0/sh/eio.txt" "'/mnt/user0/sh/eio.txt'" "%i -- /mnt/user0/sh/back.txt" "$(command -v stat)" >"$T/eiostat/stat"
+cat >"$T/eiostat/stat" <<EOF
+#!/bin/bash
+case "\$*" in
+*"%.9Y -- /mnt/user0/sh/eio.txt" | *"%i -- /mnt/other2/sh/moved.txt") echo "stat: cannot stat '\${*: -1}': Input/output error" >&2; exit 1 ;;
+*"%i -- /mnt/user0/sh/back.txt") echo 1; exit ;;
+esac
+exec -a stat $(printf %q "$(command -v stat)") "\$@"
+EOF
 chmod 755 "$T/eiostat/stat"
 # the pools as Unraid configures them: the shares' primary and two others
 mkdir -p "$PRUNE_POOLS" && touch "$PRUNE_POOLS"/cache.cfg "$PRUNE_POOLS"/other.cfg "$PRUNE_POOLS"/other2.cfg
@@ -1039,7 +1046,7 @@ counter STALEREMOVED 3
 
 begin "a copy stays while stat cannot check it, or its file on the primary or another pool, and goes when a folder there became a file" synchronizeCache yes
 kept sh/keep.txt
-stale sh/loop/f.txt sh/oloop/f.txt sh/nd/f.txt sh/eio.txt sh/gl/f.txt
+stale sh/loop/f.txt sh/oloop/f.txt sh/nd/f.txt sh/eio.txt sh/gl/f.txt sh/moved.txt
 ln -s loop /mnt/cache/sh/loop
 # a copy [ -e ] cannot see, read as gone by the scan
 rm -r /mnt/user0/sh/gl && ln -s gl /mnt/user0/sh/gl
@@ -1048,10 +1055,10 @@ ln -s oloop /mnt/other/sh/oloop
 : >/mnt/cache/sh/nd
 : | list
 PATH=$T/eiostat:$PATH prune
-array_is sh sh/eio.txt sh/gl sh/keep.txt sh/loop sh/loop/f.txt sh/oloop sh/oloop/f.txt
-recorded user0/sh/eio.txt user0/sh/gl/f.txt user0/sh/keep.txt user0/sh/loop/f.txt user0/sh/oloop/f.txt
+array_is sh sh/eio.txt sh/gl sh/keep.txt sh/loop sh/loop/f.txt sh/moved.txt sh/oloop sh/oloop/f.txt
+recorded user0/sh/eio.txt user0/sh/gl/f.txt user0/sh/keep.txt user0/sh/loop/f.txt user0/sh/moved.txt user0/sh/oloop/f.txt
 counter STALEREMOVED 1
-counter STALENOTREMOVED 4
+counter STALENOTREMOVED 5
 # coreutils 9 says "cannot statx"
 for f in cache/sh/loop/f.txt other/sh/oloop/f.txt; do
     log_has "Warning: kept \"/mnt/user0/${f#*/}\", as its file cannot be checked: stat: cannot stat"
@@ -1060,6 +1067,8 @@ done
 log_has "Warning: kept \"/mnt/user0/sh/eio.txt\", as it cannot be checked: stat: cannot stat '/mnt/user0/sh/eio.txt': Input/output error"
 log_has "Warning: kept \"/mnt/user0/sh/gl/f.txt\", as it cannot be checked: stat: cannot stat"
 log_has "'/mnt/user0/sh/gl/f.txt': Too many levels of symbolic links"
+# other2's folder, which [ -d ] cannot see either, is checked
+log_has "Warning: kept \"/mnt/user0/sh/moved.txt\", as its file cannot be checked: stat: cannot stat '/mnt/other2/sh/moved.txt': Input/output error"
 
 begin "a copy put back since the scan keeps its key, for the next run to check" synchronizeCache yes
 kept sh/keep.txt
@@ -1223,7 +1232,7 @@ log_count 1 "Warning: cannot remove the sync record's copy \"$SYNC_RECORD_FLASH\
 ELAPSED_TIME=' 1 sec' reportTotals
 notices 'warning|2 copies on the secondary storage of files gone from the primary storage were not removed. If Mover Tuning logs its actions, its log says why.'
 
-begin "a share removes none when it would remove more than 100 copies, or more than 10 and over a tenth of its recorded files, at once" synchronizeCache yes
+begin "a share removes none when more than 100 of its recorded files, or more than 10 and over a tenth of them, are gone at once with a copy still on Secondary" synchronizeCache yes
 mkdir -p "$T/record"
 for s in max:101:910 ok:100:900 tenth:11:98 floor:10:1; do
     IFS=: read -r share n k <<<"$s"
@@ -1240,7 +1249,7 @@ check "max keeps its 101 copies and tenth its 11; ok and floor keep their share 
 log_has 'Warning: [max] 101 of the 1011 files recorded as synchronized are gone from "/mnt/cache/max" with a copy still on user0, more than 100 or a tenth of them at once: those copies are kept. If the files were deleted or renamed, delete the copies from the share too.'
 log_has 'Warning: [tenth] 11 of the 109 files recorded as synchronized are gone'
 
-begin "the limit counts the copies a share would remove, not recorded files whose copy is gone too" synchronizeCache yes
+begin "the limit counts gone files whose copy is still on Secondary, not those whose copy is gone too" synchronizeCache yes
 mkdir -p "$T/record" /mnt/cache/sh/k /mnt/user0/sh/s
 touch /mnt/cache/sh/k/1 && echo '1|1.0|1.0|user0/sh/k/1' >>"$SYNC_RECORD"
 seq 101 | awk '{ print "1|1.0|1.0|user0/sh/g/" $0 }' >>"$SYNC_RECORD"
@@ -1251,6 +1260,18 @@ counter STALEREMOVED 9
 counter STALENOTREMOVED 0
 recorded user0/sh/k/1
 log_lacks 'files recorded as synchronized are gone'
+
+begin "the limit counts a gone file whose copy changed since its sync, which no run removes" synchronizeCache yes
+kept sh/keep.txt
+stale sh/u.txt $(printf 'sh/c%s.txt ' $(seq 11))
+for i in $(seq 11); do printf 'y\n' >>"/mnt/user0/sh/c$i.txt"; done
+: | list
+prune
+counter STALEREMOVED 0
+counter STALENOTREMOVED 12
+check "every copy stays" 13 "$(ls /mnt/user0/sh | wc -l)"
+check "every key stays" 13 "$(wc -l <"$SYNC_RECORD")"
+log_has 'Warning: [sh] 12 of the 13 files recorded as synchronized are gone from "/mnt/cache/sh" with a copy still on user0'
 
 begin "a copy that cannot be removed stays recorded and is counted, one whose file is back stays, and a soft stop leaves the rest" synchronizeCache yes
 kept sh/keep.txt

@@ -2285,10 +2285,11 @@ syncRecordPrune() {
         from=/mnt/$pool/$share root=/mnt/$secondary/$share entries=0 left=0 stale=() gone=() stores=()
         # a secondary not mounted: the keys of its stale copies wait for it
         [ -d "$root" ] || continue
-        # the share's folders on its other pools, and on the array when the secondary is a pool: a file there is not stale
+        # the share's folders on its other pools, and on the array when the secondary is a pool: a file there is not stale.
+        # No -d test: a folder stat cannot read stays in, for syncRecordGone to keep the copies of its files
         for store in "${pools[@]}" user0; do
             store=${store##*/} store=${store%.cfg}
-            [ "$store" != "$pool" ] && [ "$store" != "$secondary" ] && [ -d "/mnt/$store/$share" ] && stores+=("/mnt/$store/$share")
+            [ "$store" != "$pool" ] && [ "$store" != "$secondary" ] && stores+=("/mnt/$store/$share")
         done
         # shell tests alone, no command per file: on a pool not mounted, every recorded file of the share is gone
         while IFS= read -r entry; do
