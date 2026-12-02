@@ -547,7 +547,7 @@ printf 'not a gzip file\n' >"$SYNC_RECORD_FLASH"
 plan sh/k.txt
 log_has "Warning: the sync record's copy \"$SYNC_RECORD_FLASH\" does not decompress (set aside as \"$SYNC_RECORD_FLASH.bad\"): this run starts with no record, so every file to synchronize is checked once"
 actions "sync unrecorded from primary: sh/k.txt"
-check "the copy set aside keeps its bytes" "not a gzip file" "$(cat "$SYNC_RECORD_FLASH.bad")"
+content_is "$SYNC_RECORD_FLASH.bad" "not a gzip file"
 run_moves
 flash_holds user0/sh/k.txt
 
@@ -556,7 +556,7 @@ on_flash
 printf 'not a gzip file\n' >"$SYNC_RECORD_FLASH"
 plan
 log_has "Warning: the sync record's copy \"$SYNC_RECORD_FLASH\" does not decompress (test mode leaves it there): this run starts with no record, so every file to synchronize is checked once"
-check "the copy stays as it is" "not a gzip file" "$(cat "$SYNC_RECORD_FLASH")"
+content_is "$SYNC_RECORD_FLASH" "not a gzip file"
 check "nothing set aside" no "$([ -e "$SYNC_RECORD_FLASH.bad" ] && echo yes || echo no)"
 
 begin "a copy that decompresses but cannot be restored is kept, and the run syncs by date only" synchronizeCache yes
@@ -590,7 +590,7 @@ printf 'not a gzip file\n' >"$SYNC_RECORD_FLASH"
 mkdir "$SYNC_RECORD_FLASH.bad"
 PATH=$T/keepflash:$PATH plan
 log_has "Warning: the sync record's copy \"$SYNC_RECORD_FLASH\" does not decompress (it cannot be set aside or removed): this run starts"
-check "the copy stays as it is" "not a gzip file" "$(cat "$SYNC_RECORD_FLASH")"
+content_is "$SYNC_RECORD_FLASH" "not a gzip file"
 
 begin "a record in a folder others can write to is never copied to the flash drive" synchronizeCache yes
 mk cache sh/n.txt
@@ -691,7 +691,7 @@ run_moves
 check "the record keeps its date" "$BEFORE" "$(stat -c %.9Y "$SYNC_RECORD")"
 check "the copy is not written again" "$COPIED" "$(stat -c %.9Y "$SYNC_RECORD_FLASH" 2>&1)"
 recorded user0/sh/k.txt user0/sh/n.txt
-check "the record keeps its lines in their order" "$(line_of sh/k.txt; line_of sh/n.txt)" "$(cat "$SYNC_RECORD")"
+content_is "$SYNC_RECORD" "$(line_of sh/k.txt)" "$(line_of sh/n.txt)"
 
 begin "test mode writes no copy to the flash drive" synchronizeCache yes testmode yes
 mk cache sh/k.txt
