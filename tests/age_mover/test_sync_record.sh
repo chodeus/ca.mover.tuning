@@ -52,6 +52,13 @@ on_flash() { mkdir -p "${SYNC_RECORD_FLASH%/*}"; }
 mkdir -p "$T/keepflash"
 printf '#!/bin/sh\ncase "$*" in *%s*) exit 1 ;; esac\nexec %q "$@"\n' "$SYNC_RECORD_FLASH" "$(command -v rm)" >"$T/keepflash/rm"
 chmod 755 "$T/keepflash/rm"
+# a stand-in stat that cannot read eio.txt's copy, as on a failing disk
+mkdir -p "$T/eiostat"
+printf '#!/bin/bash\ncase "$*" in *"%s") echo "stat: cannot stat %s: Input/output error" >&2; exit 1 ;; esac\nexec -a stat %q "$@"\n' \
+    "%.9Y -- /mnt/user0/sh/eio.txt" "'/mnt/user0/sh/eio.txt'" "$(command -v stat)" >"$T/eiostat/stat"
+chmod 755 "$T/eiostat/stat"
+# the pools as Unraid configures them: the shares' primary and two others
+mkdir -p "$PRUNE_POOLS" && touch "$PRUNE_POOLS"/cache.cfg "$PRUNE_POOLS"/other.cfg "$PRUNE_POOLS"/other2.cfg
 
 begin "a file renamed after its sync is synced under its new name" synchronizeCache yes
 mk cache sh/r/new.txt
@@ -1030,18 +1037,25 @@ array_is sh sh/keep.txt
 recorded user0/sh/keep.txt
 counter STALEREMOVED 3
 
-begin "a copy stays while stat cannot check its file on the primary, and goes when a folder there became a file" synchronizeCache yes
+begin "a copy stays while stat cannot check it, or its file on the primary or another pool, and goes when a folder there became a file" synchronizeCache yes
 kept sh/keep.txt
-stale sh/loop/f.txt sh/nd/f.txt
+stale sh/loop/f.txt sh/oloop/f.txt sh/nd/f.txt sh/eio.txt
 ln -s loop /mnt/cache/sh/loop
+mkdir -p /mnt/other/sh
+ln -s oloop /mnt/other/sh/oloop
 : >/mnt/cache/sh/nd
 : | list
-prune
-array_is sh sh/keep.txt sh/loop sh/loop/f.txt
-recorded user0/sh/keep.txt user0/sh/loop/f.txt
+PATH=$T/eiostat:$PATH prune
+array_is sh sh/eio.txt sh/keep.txt sh/loop sh/loop/f.txt sh/oloop sh/oloop/f.txt
+recorded user0/sh/eio.txt user0/sh/keep.txt user0/sh/loop/f.txt user0/sh/oloop/f.txt
 counter STALEREMOVED 1
-counter STALENOTREMOVED 1
-log_has 'Warning: kept "/mnt/user0/sh/loop/f.txt", as its file on the primary cannot be checked: stat: cannot stat'
+counter STALENOTREMOVED 3
+# coreutils 9 says "cannot statx"
+for f in cache/sh/loop/f.txt other/sh/oloop/f.txt; do
+    log_has "Warning: kept \"/mnt/user0/${f#*/}\", as its file cannot be checked: stat: cannot stat"
+    log_has "'/mnt/$f': Too many levels of symbolic links"
+done
+log_has "Warning: kept \"/mnt/user0/sh/eio.txt\", as it cannot be checked: stat: cannot stat '/mnt/user0/sh/eio.txt': Input/output error"
 
 begin "a recorded name that starts with a tab is checked and removed as itself" synchronizeCache yes
 kept sh/gone.txt
@@ -1056,8 +1070,11 @@ kept sh/keep.txt
 stale sh/gone.txt sh/changed.txt sh/both.txt
 printf 'y\n' >>/mnt/user0/sh/changed.txt
 rm /mnt/user0/sh/both.txt
+on_flash
+gzip -c "$SYNC_RECORD" >"$SYNC_RECORD_FLASH"
 : | list
 prune
+check "the copy on the flash drive stays" yes "$([ -f "$SYNC_RECORD_FLASH" ] && echo yes || echo no)"
 array_is sh sh/changed.txt sh/gone.txt sh/keep.txt
 recorded user0/sh/both.txt user0/sh/changed.txt user0/sh/gone.txt user0/sh/keep.txt
 log_has 'TEST MODE: Would remove "/mnt/user0/sh/gone.txt", the copy of a file gone from "/mnt/cache/sh"'
@@ -1077,16 +1094,35 @@ log_has 'Warning: [sh] none of the files recorded as synchronized is left in "/m
 ELAPSED_TIME=' 1 sec' reportTotals
 notices 'warning|2 copies on the secondary storage of files gone from the primary storage were not removed. If Mover Tuning logs its actions, its log says why.'
 
-begin "a share whose primary pool was replaced, with a new file there, keeps the copies of the files left on the old one" synchronizeCache yes
-stale sh/a.txt sh/b.txt
-mk cache sh/new.txt
+begin "a share whose primary pool was replaced keeps the copies of the files left on the old one, though a new file synced that run" synchronizeCache yes
+mkdir -p "$T/record" /mnt/user0/sh
+for p in sh/a.txt sh/b.txt; do mk other "$p" && cp -a "/mnt/other/$p" "/mnt/user0/$p" && line_of "$p" >>"$SYNC_RECORD"; done
+mkdir -p /mnt/cache/sh
 : | list
 prune
-array_is sh sh/a.txt sh/b.txt
-recorded user0/sh/a.txt user0/sh/b.txt
+# their files are not gone: no warning that would have the user delete them from the share
+log_lacks 'none of the files recorded as synchronized'
+mk cache sh/new.txt
+row 'sync unrecorded from primary' f sh/new.txt | list
+prune
+array_is sh sh/a.txt sh/b.txt sh/new.txt
+recorded user0/sh/a.txt user0/sh/b.txt user0/sh/new.txt
 counter STALEREMOVED 0
-counter STALENOTREMOVED 2
-log_has 'Warning: [sh] none of the files recorded as synchronized is left in "/mnt/cache/sh", as on a pool not mounted or replaced: the 2 copies on user0 of its files are kept. If the files were deleted, delete them from the share too.'
+counter STALENOTREMOVED 0
+
+begin "with a pool as the secondary, a file gone from the primary but on the array keeps its copy, and one gone from both loses it" synchronizeCache yes
+mkdir -p "$T/record" /mnt/user0/sh
+mk cache sh/keep.txt
+mk other sh/keep.txt sh/arr.txt sh/gone.txt
+cp -a /mnt/other/sh/arr.txt /mnt/user0/sh/arr.txt
+for p in sh/keep.txt sh/arr.txt sh/gone.txt; do printf '%s|other/%s\n' "$(stat -c '%s|%.9Y|%.9Z' "/mnt/other/$p")" "$p" >>"$SYNC_RECORD"; done
+: | list
+PRUNE_SHARES='cache|other|sh'
+SYNC_RECORD_OK=yes
+run_moves
+holds other sh sh/arr.txt sh/keep.txt
+recorded other/sh/arr.txt other/sh/keep.txt
+log_has 'Removed "/mnt/other/sh/gone.txt", the copy of a file gone from "/mnt/cache/sh"'
 
 begin "a share whose folder on the secondary is missing, as on a pool not mounted, keeps the keys of its files gone from the primary" synchronizeCache yes
 kept sh/keep.txt
@@ -1100,6 +1136,68 @@ mv "$T/away" /mnt/user0/sh
 prune
 array_is sh sh/keep.txt
 recorded user0/sh/keep.txt
+
+begin "a key the removal drops leaves the flash drive's copy too, so a restart cannot bring it back for a file moved there since" synchronizeCache yes
+kept sh/keep.txt sh/x.txt
+on_flash
+: | list
+prune
+flash_holds user0/sh/keep.txt user0/sh/x.txt
+# renamed away, as into a recycle bin: the copy at the old name goes
+mkdir -p /mnt/cache/sh/old
+mv /mnt/cache/sh/x.txt /mnt/cache/sh/old/x.txt
+prune
+array_is sh sh/keep.txt
+flash_holds user0/sh/keep.txt
+# renamed back and moved to the array, then a restart, whose run takes the record from the flash drive
+mv /mnt/cache/sh/old/x.txt /mnt/cache/sh/x.txt
+row 'move from primary' f sh/x.txt | list
+prune
+rm -rf "$T/record"
+syncRecordLoad
+: | list
+prune
+array_is sh sh/keep.txt sh/x.txt
+log_lacks 'Removed "/mnt/user0/sh/x.txt"'
+
+begin "a run with nothing to remove or drop leaves the record's copy on the flash drive as it is" synchronizeCache yes
+kept sh/keep.txt
+on_flash
+gzip -c "$SYNC_RECORD" >"$SYNC_RECORD_FLASH"
+touch -d '1 hour ago' "$SYNC_RECORD_FLASH"
+COPIED=$(stat -c %.9Y "$SYNC_RECORD_FLASH")
+: | list
+prune
+check "the copy stays as it is" "$COPIED" "$(stat -c %.9Y "$SYNC_RECORD_FLASH" 2>&1)"
+
+begin "a run that keeps every stale copy and drops no key leaves the record's copy on the flash drive as it is" synchronizeCache yes
+kept sh/keep.txt
+stale sh/eio.txt
+on_flash
+gzip -c "$SYNC_RECORD" >"$SYNC_RECORD_FLASH"
+touch -d '1 hour ago' "$SYNC_RECORD_FLASH"
+COPIED=$(stat -c %.9Y "$SYNC_RECORD_FLASH")
+: | list
+PATH=$T/eiostat:$PATH prune
+array_is sh sh/eio.txt sh/keep.txt
+counter STALENOTREMOVED 1
+check "the copy stays as it is" "$COPIED" "$(stat -c %.9Y "$SYNC_RECORD_FLASH" 2>&1)"
+
+begin "a run that cannot remove the record's copy on the flash drive removes no stale copy and drops no key, in a failure notice" synchronizeCache yes notify errorsOnly
+kept sh/keep.txt sh2/keep.txt
+stale sh/gone.txt sh/nocopy.txt sh2/gone.txt sh2/changed.txt
+rm /mnt/user0/sh/nocopy.txt
+printf 'y\n' >>/mnt/user0/sh2/changed.txt
+on_flash
+gzip -c "$SYNC_RECORD" >"$SYNC_RECORD_FLASH"
+: | list
+PATH=$T/keepflash:$PATH prune sh sh2
+holds user0 sh sh/gone.txt sh/keep.txt sh2 sh2/changed.txt sh2/gone.txt sh2/keep.txt
+recorded user0/sh/gone.txt user0/sh/keep.txt user0/sh/nocopy.txt user0/sh2/changed.txt user0/sh2/gone.txt user0/sh2/keep.txt
+counter STALENOTREMOVED 2
+log_count 1 "Warning: cannot remove the sync record's copy \"$SYNC_RECORD_FLASH\": this run removes no stale copy, as a restart would bring back their records"
+ELAPSED_TIME=' 1 sec' reportTotals
+notices 'warning|2 copies on the secondary storage of files gone from the primary storage were not removed. If Mover Tuning logs its actions, its log says why.'
 
 begin "a share removes none when more than 100, or more than 10 and a tenth, of its recorded files are gone at once" synchronizeCache yes
 mkdir -p "$T/record"
