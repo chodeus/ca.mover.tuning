@@ -237,7 +237,7 @@ for action in 'move from secondary' 'sync from secondary'; do
     rm -f "$T/linked"
     standin ln "case \" \$* \" in *' -T '*) echo linked >>'$T/linked' ;; esac"
     run_moves
-    content_is /mnt/disk1/sh/p/f.txt "x more"
+    content_is /mnt/disk1/sh/p/f.txt x more
     check "no copy was linked on the primary" "" "$(cat "$T/linked" 2>/dev/null)"
     cache_is sh sh/p
     log_has 'Changed while being copied, left for a later run: "/mnt/disk1/sh/p/f.txt"'
@@ -245,7 +245,7 @@ for action in 'move from secondary' 'sync from secondary'; do
     counter NOTMOVEDFILES 1
     row "$action" f sh/p/f.txt | list
     run_moves
-    content_is /mnt/cache/sh/p/f.txt "x more"
+    content_is /mnt/cache/sh/p/f.txt x more
     counter MOVEDFILES 1
 
     # the stand-in changes the source between the check before the link and the link
@@ -254,7 +254,7 @@ for action in 'move from secondary' 'sync from secondary'; do
     row "$action" f sh/p/f.txt | list
     standin ln 'case " $* " in *" -T "*) printf "more\n" >>/mnt/disk1/sh/p/f.txt ;; esac'
     run_moves
-    content_is /mnt/disk1/sh/p/f.txt "x more"
+    content_is /mnt/disk1/sh/p/f.txt x more
     cache_is sh sh/p
     log_has 'Changed while being copied, left for a later run: "/mnt/disk1/sh/p/f.txt"'
     log_has 'Did not arrive: "/mnt/disk1/sh/p/f.txt"'
@@ -266,8 +266,8 @@ for action in 'move from secondary' 'sync from secondary'; do
     row "$action" f sh/p/f.txt | list
     changing_ln /mnt/disk1/sh/p/f.txt written
     run_moves
-    content_is /mnt/cache/sh/p/f.txt "x written"
-    content_is /mnt/disk1/sh/p/f.txt "x more"
+    content_is /mnt/cache/sh/p/f.txt x written
+    content_is /mnt/disk1/sh/p/f.txt x more
     log_lacks 'Changed while being copied'
     counter MOVEDFILES 0
     counter NOTMOVEDFILES 1
@@ -280,7 +280,7 @@ for action in 'move from secondary' 'sync from secondary'; do
         run_moves
         kill "$(cat "$T/holder")" 2>/dev/null
         rm -f "$T/holder"
-        content_is /mnt/disk1/sh/p/f.txt "x more"
+        content_is /mnt/disk1/sh/p/f.txt x more
         if [ "$inuse" = no ]; then
             content_is /mnt/cache/sh/p/f.txt x
             log_has 'Changed while being copied, and its copy on the primary is in use, so both stay: "/mnt/disk1/sh/p/f.txt"'
@@ -503,7 +503,7 @@ for r in 'move unattended to primary' 'sync unattended to secondary'; do row "$r
 standin rm 'case " $* " in *" /mnt/other/sh/x/a.txt "*) printf "more\n" >>/mnt/other/sh/x/b.txt ;; esac'
 run_moves
 holds other sh sh/x sh/x/b.txt
-content_is /mnt/other/sh/x/b.txt "x more"
+content_is /mnt/other/sh/x/b.txt x more
 cache_is sh sh/x sh/x/a.txt sh/x/b.txt
 array_is sh sh/x sh/x/a.txt sh/x/b.txt
 content_is /mnt/user0/sh/x/a.txt x
@@ -578,8 +578,8 @@ mk other sh/x/f.txt
 for r in 'move unattended to primary' 'sync unattended to secondary'; do row "$r" f sh/x/f.txt; done | list
 changing_ln /mnt/other/sh/x/f.txt written
 run_moves
-content_is /mnt/cache/sh/x/f.txt "x written"
-content_is /mnt/other/sh/x/f.txt "x more"
+content_is /mnt/cache/sh/x/f.txt x written
+content_is /mnt/other/sh/x/f.txt x more
 array_is
 log_has 'Still on the source after the move: "/mnt/other/sh/x/f.txt"'
 log_has 'its move to the primary did not complete'
@@ -594,7 +594,7 @@ run_moves
 kill "$(cat "$T/holder")" 2>/dev/null
 rm -f "$T/holder"
 content_is /mnt/cache/sh/x/f.txt x
-content_is /mnt/other/sh/x/f.txt "x more"
+content_is /mnt/other/sh/x/f.txt x more
 array_is
 log_has 'and its copy on the primary is in use, so both stay: "/mnt/other/sh/x/f.txt"'
 log_has 'its move to the primary did not complete'
@@ -609,7 +609,7 @@ err="rm: cannot remove '/mnt/cache/sh/x/f.txt': Read-only file system"
 standin rm "case \" \$* \" in *' /mnt/cache/sh/x/f.txt '*) echo \"$err\" >&2; exit 1 ;; esac"
 run_moves
 content_is /mnt/cache/sh/x/f.txt x
-content_is /mnt/other/sh/x/f.txt "x more"
+content_is /mnt/other/sh/x/f.txt x more
 array_is
 log_has "$err"
 log_has 'its move to the primary did not complete'
