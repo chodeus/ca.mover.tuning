@@ -2309,7 +2309,7 @@ syncRecordPrune() {
             STALENOTREMOVED=$((STALENOTREMOVED + n))
             stale=()
         elif [ "$n" -gt "$PRUNE_MAX" ] || { [ "$n" -gt "$PRUNE_FLOOR" ] && [ $((n * 10)) -gt "$entries" ]; }; then
-            mvlogger "Warning: [$share] $n of the $entries files recorded as synchronized are gone from $(qp "$from"), more than $PRUNE_MAX or a tenth of them at once: their copies on $secondary are kept. If the files were deleted or renamed, delete the copies from the share too."
+            mvlogger "Warning: [$share] $n of the $entries files recorded as synchronized are gone from $(qp "$from") with a copy still on $secondary, more than $PRUNE_MAX or a tenth of them at once: those copies are kept. If the files were deleted or renamed, delete the copies from the share too."
             STALENOTREMOVED=$((STALENOTREMOVED + n))
             stale=()
         fi

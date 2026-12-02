@@ -1223,7 +1223,7 @@ log_count 1 "Warning: cannot remove the sync record's copy \"$SYNC_RECORD_FLASH\
 ELAPSED_TIME=' 1 sec' reportTotals
 notices 'warning|2 copies on the secondary storage of files gone from the primary storage were not removed. If Mover Tuning logs its actions, its log says why.'
 
-begin "a share removes none when more than 100, or more than 10 and a tenth, of its recorded files are gone at once" synchronizeCache yes
+begin "a share removes none when it would remove more than 100 copies, or more than 10 and over a tenth of its recorded files, at once" synchronizeCache yes
 mkdir -p "$T/record"
 for s in max:101:910 ok:100:900 tenth:11:98 floor:10:1; do
     IFS=: read -r share n k <<<"$s"
@@ -1237,8 +1237,20 @@ counter STALEREMOVED 110
 counter STALENOTREMOVED 112
 check "max keeps its 101 copies and tenth its 11; ok and floor keep their share folders alone" "101 11 /mnt/user0/floor /mnt/user0/ok" \
     "$(ls /mnt/user0/max/s | wc -l) $(ls /mnt/user0/tenth/s | wc -l) $(find /mnt/user0/ok /mnt/user0/floor | LC_ALL=C sort | paste -sd' ')"
-log_has 'Warning: [max] 101 of the 1011 files recorded as synchronized are gone from "/mnt/cache/max", more than 100 or a tenth of them at once: their copies on user0 are kept. If the files were deleted or renamed, delete the copies from the share too.'
+log_has 'Warning: [max] 101 of the 1011 files recorded as synchronized are gone from "/mnt/cache/max" with a copy still on user0, more than 100 or a tenth of them at once: those copies are kept. If the files were deleted or renamed, delete the copies from the share too.'
 log_has 'Warning: [tenth] 11 of the 109 files recorded as synchronized are gone'
+
+begin "the limit counts the copies a share would remove, not recorded files whose copy is gone too" synchronizeCache yes
+mkdir -p "$T/record" /mnt/cache/sh/k /mnt/user0/sh/s
+touch /mnt/cache/sh/k/1 && echo '1|1.0|1.0|user0/sh/k/1' >>"$SYNC_RECORD"
+seq 101 | awk '{ print "1|1.0|1.0|user0/sh/g/" $0 }' >>"$SYNC_RECORD"
+(cd /mnt/user0/sh/s && touch $(seq 9) && stat -c "%s|%.9Y|%.9Z|user0/sh/s/%n" $(seq 9)) >>"$SYNC_RECORD"
+: | list
+prune
+counter STALEREMOVED 9
+counter STALENOTREMOVED 0
+recorded user0/sh/k/1
+log_lacks 'files recorded as synchronized are gone'
 
 begin "a copy that cannot be removed stays recorded and is counted, one whose file is back stays, and a soft stop leaves the rest" synchronizeCache yes
 kept sh/keep.txt
