@@ -2103,7 +2103,7 @@ syncRecordSave() {
         return
     fi
     rm -f -- "$tmp"
-    mvlogger "Warning: cannot copy the sync record to $(qp "$SYNC_RECORD_FLASH"): the next run with something to move or synchronize tries again"
+    mvlogger "Warning: cannot copy the sync record to $(qp "$SYNC_RECORD_FLASH"): a later run tries again"
 }
 
 # before a run moves a file, whose record lines it drops: its copy on the flash drive still holds them
@@ -3325,6 +3325,11 @@ processTheMoves() {
         [ $SOFTSTOP_ACK = true ] || mvlogger "Soft Stopping requested" && SOFTSTOP_ACK=true
         return
     fi
+    # folders alone are still work; a run with none still renews the sync record's copy when it is due
+    if [ $((TOTALFILES + TOTALFOLDERS)) -eq 0 ]; then
+        [ "$SYNC_RECORD_OK" != yes ] || syncRecordSave
+        return
+    fi
 
     # the Pause button shows from here until movesEnd
     echo "$$ 0" >"$MOVINGFILE"
@@ -4186,8 +4191,7 @@ start() {
     mvlogger "Action started at: $(date -d "@$START_TIME" +"%T")"
 
     # And now.. we move! ... if needed
-    # folders alone are still work
-    [ ! -e $SOFTSTOPFILE ] && [ $((TOTALFILES + TOTALFOLDERS)) -gt 0 ] && processTheMoves
+    [ ! -e $SOFTSTOPFILE ] && processTheMoves
 
     mvDebuglogger "processTheMoves completed" "processTheMoves END"
 

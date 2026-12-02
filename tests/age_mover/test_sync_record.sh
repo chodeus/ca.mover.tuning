@@ -634,6 +634,20 @@ plan sh/b.txt
 run_moves
 flash_holds user0/sh/a.txt user0/sh/b.txt
 
+begin "a run with nothing to move or synchronize still renews a copy a day old with the record's changes" synchronizeCache yes
+mk cache sh/k.txt
+old sh/k.txt
+copy_of sh/k.txt
+mkdir -p "$T/record"
+line_of sh/k.txt >"$SYNC_RECORD"
+on_flash
+: | gzip >"$SYNC_RECORD_FLASH"
+touch -d '23 hours ago' "$SYNC_RECORD_FLASH"
+plan
+run_moves
+log_lacks "LET THE MOVING SHOW BEGIN"
+flash_holds user0/sh/k.txt
+
 begin "a copy dated in the future (the clock went back) is renewed" synchronizeCache yes
 mk cache sh/k.txt
 old sh/k.txt
@@ -653,7 +667,7 @@ mk cache sh/n.txt
 : >"${SYNC_RECORD_FLASH%/*}"
 plan sh/n.txt
 run_moves
-log_has "Warning: cannot copy the sync record to \"$SYNC_RECORD_FLASH\": the next run with something to move or synchronize tries again"
+log_has "Warning: cannot copy the sync record to \"$SYNC_RECORD_FLASH\": a later run tries again"
 recorded user0/sh/n.txt
 rm "${SYNC_RECORD_FLASH%/*}"
 fresh synchronizeCache yes
@@ -667,7 +681,7 @@ on_flash
 mkdir "$SYNC_RECORD_FLASH"
 plan sh/n.txt
 run_moves
-log_has "Warning: cannot copy the sync record to \"$SYNC_RECORD_FLASH\": the next run with something to move or synchronize tries again"
+log_has "Warning: cannot copy the sync record to \"$SYNC_RECORD_FLASH\": a later run tries again"
 check "nothing written into it" "" "$(ls -A "$SYNC_RECORD_FLASH")"
 check "no temporary copy left" no "$([ -e "$SYNC_RECORD_FLASH.tmp" ] && echo yes || echo no)"
 recorded user0/sh/n.txt
