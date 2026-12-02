@@ -357,6 +357,8 @@ holds() { local r=$1; shift; check "$r holds exactly${*:+ $*}" "$( (($#)) && pri
 cache_is() { holds cache "$@"; }
 array_is() { holds user0 "$@"; }
 links() { check "$2 on the array has $1 links" "$1" "$(stat -c %h "/mnt/user0/$2" 2>&1)"; }
+# one_file <path> <path>: the two names are one file and it has no other link
+one_file() { check "$1 and $2 are one file of 2 links" "2 2 yes" "$(stat -c %h -- "$1" "$2" 2>&1 | paste -sd' ') $([ "$1" -ef "$2" ] && echo yes || echo no)"; }
 # content_is <path> <line>...: a regular file, not a link, whose bytes are exactly these lines
 content_is() {
     local f=$1 got="not a regular file"

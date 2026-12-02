@@ -194,8 +194,7 @@ ln /mnt/disk1/sh/p/a.txt /mnt/disk1/sh/q/b.txt
 run_moves
 cache_is sh sh/p sh/p/a.txt sh/q sh/q/b.txt
 holds disk1 sh sh/p sh/q
-check "both names are one file of 2 links" "2 2 one file" \
-    "$(stat -c %h /mnt/cache/sh/p/a.txt /mnt/cache/sh/q/b.txt | paste -sd' ') $([ /mnt/cache/sh/p/a.txt -ef /mnt/cache/sh/q/b.txt ] && echo one file)"
+one_file /mnt/cache/sh/p/a.txt /mnt/cache/sh/q/b.txt
 counter MOVEDFILES 2
 counter MOVEDSIZE 2
 if [ "${AGE_MOVER_DEBUG:-0}" = 2 ]; then
@@ -212,8 +211,7 @@ cp -p /mnt/disk1/sh/p/a.txt /mnt/cache/sh/p/a.txt
 run_moves
 cache_is sh sh/p sh/p/a.txt sh/q sh/q/b.txt
 holds disk1 sh sh/p sh/q
-check "both names are one file of 2 links" "2 2 one file" \
-    "$(stat -c %h /mnt/cache/sh/p/a.txt /mnt/cache/sh/q/b.txt | paste -sd' ') $([ /mnt/cache/sh/p/a.txt -ef /mnt/cache/sh/q/b.txt ] && echo one file)"
+one_file /mnt/cache/sh/p/a.txt /mnt/cache/sh/q/b.txt
 counter MOVEDFILES 2
 
 start "a hardlink group whose folders on the primary are on two filesystems gets a copy on each"
@@ -319,7 +317,7 @@ ln /mnt/cache/sh/l/a.txt /mnt/cache/sh/l/b.txt
 for n in a b; do row 'move from secondary' f "sh/l/$n.txt"; done | list
 run_moves
 holds disk1 sh sh/l
-check "the primary's names stay one file" "2 2" "$(stat -c %h /mnt/cache/sh/l/a.txt /mnt/cache/sh/l/b.txt | paste -sd' ')"
+one_file /mnt/cache/sh/l/a.txt /mnt/cache/sh/l/b.txt
 log_lacks 'Left where they are'
 counter MOVEDFILES 2
 
@@ -522,7 +520,7 @@ run_moves
 holds other sh sh/x sh/x/b.txt
 cache_is sh sh/x sh/x/a.txt sh/x/b.txt
 array_is sh sh/x sh/x/a.txt sh/x/b.txt
-links 2 sh/x/a.txt
+one_file /mnt/user0/sh/x/a.txt /mnt/user0/sh/x/b.txt
 log_has 'Still on the source after the move: "/mnt/other/sh/x/b.txt"'
 log_lacks 'Not syncing'
 counter MOVEDFILES 1
@@ -535,7 +533,7 @@ i=$(stat -c %i /mnt/other/sh/x/b.txt)
 run_moves
 check "b.txt is gone from the source" no "$([ -e /mnt/other/sh/x/b.txt ] && echo yes || echo no)"
 array_is sh sh/x sh/x/a.txt sh/x/b.txt
-links 2 sh/x/a.txt
+one_file /mnt/user0/sh/x/a.txt /mnt/user0/sh/x/b.txt
 # one more over the first run's
 counter MOVEDFILES 2
 
