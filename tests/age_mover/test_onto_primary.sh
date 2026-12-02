@@ -33,7 +33,8 @@ changing_ln() {
     hash -r
 }
 
-start "a different file written on the primary during the transfer is kept, for a move and a sync"
+start "a different file written on the primary during the transfer is kept, for a move and a sync, and Notify errors only hears of it" \
+    notify errorsOnly
 mk disk1 sh/p/f.txt sh/p/g.txt
 mkdir -p /mnt/cache/sh/p
 { row 'move from secondary' f sh/p/f.txt; row 'sync from secondary' f sh/p/g.txt; } | list
@@ -50,6 +51,8 @@ counter PRIMARYCONFLICTFILES 2
 counter MOVEDFILES 0
 counter NOTMOVEDFILES 0
 counter REMAINING_ARRAY_FILES 0
+reportTotals
+notices 'warning|2 files were not moved or synchronized to the primary storage: something else is already in their place there, and the share shows that. If Mover Tuning logs its actions, its log shows what is in the way, for up to 100 names a run.'
 
 start "a staged file's sync, after a move left for a different file during its transfer, still syncs" synchronizeCache yes
 mk other sh/x/f.txt sh/y/f.txt
@@ -386,7 +389,7 @@ for mode in no yes; do
     counter TOOLERRORFILES 0
 done
 
-start "folders whose mode, owner or date cannot be set leave the file moved, with the error counted"
+start "folders whose mode, owner or date cannot be set leave the file moved, with the error counted and in a notice" notify errorsOnly
 mk disk1 sh/p/f.txt
 row 'move from secondary' f sh/p/f.txt | list
 standin rsync "case \"\$*\" in *--dirs*) echo 'rsync: [generator] rsync_xal_set: lsetxattr(\"/mnt/cache/sh/p\",\"user.k\") failed: Operation not supported (95)' >&2; exit 23 ;; esac"
@@ -396,8 +399,10 @@ holds disk1 sh sh/p
 log_has 'rsync: [generator] rsync_xal_set: lsetxattr("/mnt/cache/sh/p","user.k") failed: Operation not supported (95)'
 counter MOVEDFILES 1
 counter TOOLERRORFILES 1
+reportTotals
+notices 'warning|1 files and 0 folders were moved/synced, but rsync reported errors for them. If Mover Tuning logs its actions, its log has the errors.'
 
-start "a source that cannot be removed after its copy stays, with the error in the log"
+start "a source that cannot be removed after its copy stays, with the error in the log and in a notice" notify errorsOnly
 mk disk1 sh/p/f.txt
 row 'move from secondary' f sh/p/f.txt | list
 standin rm "case \"\$*\" in */mnt/disk1/*) echo \"rm: cannot remove '/mnt/disk1/sh/p/f.txt': Read-only file system\" >&2; exit 1 ;; esac"
@@ -408,6 +413,8 @@ log_has "rm: cannot remove '/mnt/disk1/sh/p/f.txt': Read-only file system"
 log_has 'Still on the source after the move: "/mnt/disk1/sh/p/f.txt"'
 counter MOVEDFILES 0
 counter NOTMOVEDFILES 1
+reportTotals
+notices 'warning|1 files and 0 folders representing 2B could not be moved/synced by Mover Tuning plugin.'
 
 start "a temporary name that cannot be removed is in the log"
 mk disk1 sh/p/f.txt

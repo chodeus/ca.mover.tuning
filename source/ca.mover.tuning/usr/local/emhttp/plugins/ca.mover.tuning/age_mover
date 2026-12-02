@@ -4274,7 +4274,12 @@ start() {
 
     mvlogger "Elapsed time:$ELAPSED_TIME"
     mvlogger "$(titleLine 'WE ARE DONE !' '*')"
+    reportTotals
+    mvlogger "Mover tuning plugin done!"
+}
 
+# the run's totals, in the log and as notices
+reportTotals() {
     if [ "$TESTMODE" = "yes" ]; then
         if [ $((MOVEDFILES + MOVEDFOLDERS)) -gt 0 ]; then
             unraid_notify "$(translate_text "TEST MODE: A total of %s files and %s folders representing %s would be moved/synced by Mover Tuning plugin. Elapsed time: %s" "$MOVEDFILES" "$MOVEDFOLDERS" "$(bytes_to_human "$MOVEDSIZE")" "$ELAPSED_TIME")" "warning"
@@ -4294,8 +4299,9 @@ start() {
         if [ "$SYNCCONFLICTFILES" -gt 0 ]; then
             mvlogger_t "%s files were not synchronized: something else is already in their place or on their way on the secondary storage. If Mover Tuning logs its actions, its log shows what is in the way, for up to 100 names a run." "warning" "$SYNCCONFLICTFILES"
         fi
+        # a failure: Notify errors only must still say a file stays on the secondary storage, hidden by another
         if [ "$PRIMARYCONFLICTFILES" -gt 0 ]; then
-            mvlogger_t "%s files were not moved or synchronized to the primary storage: something else is already in their place there, and the share shows that. If Mover Tuning logs its actions, its log shows what is in the way, for up to 100 names a run." "warning" "$PRIMARYCONFLICTFILES"
+            mvlogger_t "%s files were not moved or synchronized to the primary storage: something else is already in their place there, and the share shows that. If Mover Tuning logs its actions, its log shows what is in the way, for up to 100 names a run." "failure" "$PRIMARYCONFLICTFILES"
         fi
         if [ $((NOTMOVEDFILES + NOTMOVEDFOLDERS)) -gt 0 ]; then
             mvlogger "$NOTMOVEDFILES files and $NOTMOVEDFOLDERS folders representing $(bytes_to_human "$NOTMOVEDSIZE") could not be moved/synced."
@@ -4307,8 +4313,6 @@ start() {
             unraid_notify "$(translate_text "%s files and %s folders were moved/synced, but rsync reported errors for them. If Mover Tuning logs its actions, its log has the errors." "$TOOLERRORFILES" "$TOOLERRORFOLDERS")" "failure"
         fi
     fi
-
-    mvlogger "Mover tuning plugin done!"
 }
 
 reset() {

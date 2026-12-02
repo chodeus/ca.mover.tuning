@@ -96,6 +96,9 @@ counter SYNCCONFLICTFILES 1
 counter NOTMOVEDFILES 0
 counter SYNCFAILED 0
 counter REMAINING_CACHE_FILES 0
+ELAPSED_TIME=' 1 sec' reportTotals
+notices "$(printf '%s\n' 'normal|No files were moved/synced by Mover Tuning plugin. Elapsed time:  1 sec' \
+    'warning|1 files were not synchronized: something else is already in their place or on their way on the secondary storage. If Mover Tuning logs its actions, its log shows what is in the way, for up to 100 names a run.')"
 
 begin "a folder in its place on the secondary storage, which a direct write can leave, is left as it is" synchronizeCache yes
 mk cache sh/c.txt
