@@ -6,7 +6,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PLUGIN=$HERE/../../source/ca.mover.tuning/usr/local/emhttp/plugins/ca.mover.tuning
 AM=${AM:-$PLUGIN/age_mover}
 T=${T:-/tmp/age_mover_test} # test_folders.sh runs its plain-user half with its own T
-ROOTS=(/mnt/cache /mnt/user0 /mnt/disk1 /mnt/disk2 /mnt/other)
+ROOTS=(/mnt/cache /mnt/user0 /mnt/disk1 /mnt/disk2 /mnt/other /mnt/other2)
 
 # a mount at or under /mnt would put the host's files under the wipe, and one at a stand-in's path or above it the
 # host's own under the stand-in; an unreadable mount table refuses too
@@ -36,6 +36,11 @@ while IFS= read -r p; do
     root=${p#/mnt/} root=${root%%/*}
     rel=${p#/mnt/"$root"/} to=/mnt/cache
     [ "$root" = cache ] && to=/mnt/user0
+    # as Unraid 7.4.1's move: a file whose target exists stays, whatever the target, and the exit code is still 0
+    if [ ! -d "$p" ] && { [ -e "$to/$rel" ] || [ -L "$to/$rel" ]; }; then
+        echo "move: $p File exists"
+        continue
+    fi
     mkdir -p "$to/${rel%/*}"
     if [ -d "$p" ] && [ ! -L "$p" ]; then
         mkdir -p "$to/$rel" && rmdir "$p" 2>/dev/null
@@ -314,7 +319,7 @@ run_moves() {
         NR == FNR { if ($11 == "sync unattended to secondary") staged[path()] = 1; next }
         FNR == 1 { next }
         { d = "" }
-        $11 == "move from primary" || $11 == "sync from primary" { d = "p" }
+        $11 == "move from primary" || $11 == "sync from primary" || $11 == "sync unrecorded from primary" { d = "p" }
         $11 == "move from secondary" || $11 == "sync from secondary" { d = "s" }
         $11 ~ /unattended/ && !($11 == "move unattended to primary" && (path() in staged)) { d = "u" }
         d != "" { n[d ($14 == "d" ? "d" : "f")]++; sz[d] += $5 }
@@ -352,6 +357,15 @@ holds() { local r=$1; shift; check "$r holds exactly${*:+ $*}" "$( (($#)) && pri
 cache_is() { holds cache "$@"; }
 array_is() { holds user0 "$@"; }
 links() { check "$2 on the array has $1 links" "$1" "$(stat -c %h "/mnt/user0/$2" 2>&1)"; }
+# one_file <path> <path>: the two names are one file and it has no other link
+one_file() { check "$1 and $2 are one file of 2 links" "2 2 yes" "$(stat -c %h -- "$1" "$2" 2>&1 | paste -sd' ') $([ "$1" -ef "$2" ] && echo yes || echo no)"; }
+# content_is <path> <line>...: a regular file, not a link, whose bytes are exactly these lines
+content_is() {
+    local f=$1 got="not a regular file"
+    shift
+    if [ -f "$f" ] && [ ! -L "$f" ]; then got=$(printf '%s\n' "$@" | cmp - "$f" 2>&1) && got=same; fi
+    check "$f holds: $*" same "$got"
+}
 counter() { check "$1 is $2" "$2" "${!1}"; }
 log() { sed -E 's/^[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} //' "$MOVER_LOG"; }
 log_has() { check "log has: $1" 1 "$(log | grep -cF -- "$1" | sed 's/^[1-9][0-9]*$/1/')"; }
