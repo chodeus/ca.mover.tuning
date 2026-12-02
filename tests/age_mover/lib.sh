@@ -357,11 +357,12 @@ holds() { local r=$1; shift; check "$r holds exactly${*:+ $*}" "$( (($#)) && pri
 cache_is() { holds cache "$@"; }
 array_is() { holds user0 "$@"; }
 links() { check "$2 on the array has $1 links" "$1" "$(stat -c %h "/mnt/user0/$2" 2>&1)"; }
-# content_is <path> <line>...: a regular file, not a link, that holds exactly these lines (the dots keep final newlines)
+# content_is <path> <line>...: a regular file, not a link, whose bytes are exactly these lines
 content_is() {
-    local f=$1
+    local f=$1 got="not a regular file"
     shift
-    check "$f holds: $*" "$(printf '%s\n' "$@"; echo .)" "$({ [ -f "$f" ] && [ ! -L "$f" ]; } && cat -- "$f" 2>&1 && echo . || echo "(not a regular file)")"
+    if [ -f "$f" ] && [ ! -L "$f" ]; then got=$(printf '%s\n' "$@" | cmp - "$f" 2>&1) && got=same; fi
+    check "$f holds: $*" same "$got"
 }
 counter() { check "$1 is $2" "$2" "${!1}"; }
 log() { sed -E 's/^[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} //' "$MOVER_LOG"; }
