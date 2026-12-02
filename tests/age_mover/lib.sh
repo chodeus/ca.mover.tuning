@@ -357,6 +357,8 @@ holds() { local r=$1; shift; check "$r holds exactly${*:+ $*}" "$( (($#)) && pri
 cache_is() { holds cache "$@"; }
 array_is() { holds user0 "$@"; }
 links() { check "$2 on the array has $1 links" "$1" "$(stat -c %h "/mnt/user0/$2" 2>&1)"; }
+# content_is <path> <its lines, joined by spaces>: a regular file, not a link, read on its own
+content_is() { check "$1 holds: $2" "$2" "$({ [ -f "$1" ] && [ ! -L "$1" ]; } && paste -sd' ' "$1" 2>&1 || echo "(not a regular file)")"; }
 counter() { check "$1 is $2" "$2" "${!1}"; }
 log() { sed -E 's/^[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} //' "$MOVER_LOG"; }
 log_has() { check "log has: $1" 1 "$(log | grep -cF -- "$1" | sed 's/^[1-9][0-9]*$/1/')"; }

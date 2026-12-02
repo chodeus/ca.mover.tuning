@@ -104,6 +104,7 @@ for tool in rsync move; do
     run_moves
     holds other sh sh/x sh/x/f.txt
     check "nothing on the primary" no "$([ -e /mnt/cache/sh/x/f.txt ] && echo yes || echo no)"
+    array_is
     counter MOVEDFILES 1
     counter VANISHEDFILES 0
     counter NOTMOVEDFILES 0
@@ -126,6 +127,7 @@ for tool in rsync move; do
     run_moves
     holds other sh sh/e
     cache_is
+    array_is
     counter MOVEDFOLDERS 1
     counter VANISHEDFOLDERS 0
     counter NOTMOVEDFOLDERS 0
@@ -143,7 +145,14 @@ for tool in rsync move; do
         counter MOVEDFILES 1
         counter PRIMARYCONFLICTFILES 1
         counter NOTMOVEDFILES 0
-        [ "$mode" = yes ] && cache_is
+        content_is /mnt/disk2/sh/p/f.txt longer
+        if [ "$mode" = yes ]; then
+            cache_is
+            content_is /mnt/disk1/sh/p/f.txt x
+        else
+            content_is /mnt/cache/sh/p/f.txt x
+            check "disk1's file left its disk" no "$([ -e /mnt/disk1/sh/p/f.txt ] && echo yes || echo no)"
+        fi
 
         begin "of two array disks' copies of one file at one path, the second moves as the first unless Unraid's move keeps it (testmode $mode, $tool)" movefilesTool "$tool" testmode "$mode"
         mk disk1 sh/p/f.txt
@@ -179,7 +188,8 @@ for tool in rsync move; do
     mkdir -p /mnt/cache/sh/p
     printf 'newer edit\n' | tee /mnt/cache/sh/p/f.txt >/mnt/cache/sh/p/g.txt
     run_moves
-    check "the primary's files keep their content" "newer edit newer edit" "$(cat /mnt/cache/sh/p/f.txt /mnt/cache/sh/p/g.txt | paste -sd' ')"
+    content_is /mnt/cache/sh/p/f.txt "newer edit"
+    content_is /mnt/cache/sh/p/g.txt "newer edit"
     holds disk1 sh sh/p sh/p/f.txt sh/p/g.txt
     log_has 'Left where it is: "/mnt/disk1/sh/p/f.txt" differs from what is already at "/mnt/cache/sh/p/f.txt", which the share shows; remove the copy you do not want'
     log_count 2 'Left where it is:'
@@ -194,7 +204,8 @@ for tool in rsync move; do
     mkdir -p /mnt/cache/sh/x /mnt/cache/sh/y
     printf 'newer edit\n' | tee /mnt/cache/sh/x/f.txt >/mnt/cache/sh/y/f.txt
     run_moves
-    check "the primary's files keep their content" "newer edit newer edit" "$(cat /mnt/cache/sh/x/f.txt /mnt/cache/sh/y/f.txt | paste -sd' ')"
+    content_is /mnt/cache/sh/x/f.txt "newer edit"
+    content_is /mnt/cache/sh/y/f.txt "newer edit"
     holds other sh sh/x sh/x/f.txt sh/y sh/y/f.txt
     array_is
     log_count 2 'Left where it is:'

@@ -40,7 +40,8 @@ mkdir -p /mnt/cache/sh/p
 # before each copy of a file, a different one at its name on the primary
 standin rsync 's=${@: -2:1}; r=/mnt/cache/${s#/mnt/*/}; [ ! -f "$s" ] || [ -e "$r" ] || printf "newer edit\n" >"$r"'
 run_moves
-check "the primary's files keep their content" "newer edit newer edit" "$(cat /mnt/cache/sh/p/f.txt /mnt/cache/sh/p/g.txt | paste -sd' ')"
+content_is /mnt/cache/sh/p/f.txt "newer edit"
+content_is /mnt/cache/sh/p/g.txt "newer edit"
 cache_is sh sh/p sh/p/f.txt sh/p/g.txt
 holds disk1 sh sh/p sh/p/f.txt sh/p/g.txt
 log_has 'Left where it is: "/mnt/disk1/sh/p/f.txt" differs from what is already at "/mnt/cache/sh/p/f.txt", which the share shows; remove the copy you do not want'
@@ -181,7 +182,8 @@ for f in 'move from primary:rsync:cache:user0' 'move from secondary:move:disk1:c
     mv "/mnt/$from/sh/p/b.new" "/mnt/$from/sh/p/b.txt"
     run_moves
     log_lacks 'no longer hardlinks'
-    check "each name lands with its own content" "x y" "$(cat "/mnt/$to/sh/p/a.txt" "/mnt/$to/sh/p/b.txt" 2>&1 | paste -sd' ')"
+    content_is "/mnt/$to/sh/p/a.txt" x
+    content_is "/mnt/$to/sh/p/b.txt" y
 done
 
 start "a hardlink group from the secondary lands as one file on the primary"
@@ -504,7 +506,8 @@ holds other sh sh/x sh/x/b.txt
 check "the source keeps the change" "x more" "$(paste -sd' ' /mnt/other/sh/x/b.txt)"
 cache_is sh sh/x sh/x/a.txt sh/x/b.txt
 array_is sh sh/x sh/x/a.txt sh/x/b.txt
-check "the secondary has the group as copied" "x x" "$(cat /mnt/user0/sh/x/a.txt /mnt/user0/sh/x/b.txt | paste -sd' ')"
+content_is /mnt/user0/sh/x/a.txt x
+content_is /mnt/user0/sh/x/b.txt x
 log_lacks 'Not syncing'
 counter MOVEDFILES 1
 counter NOTMOVEDFILES 1
@@ -716,7 +719,8 @@ for case in 'move from secondary|rsync' 'sync from secondary|rsync' 'sync from s
     ln -s /mnt/disk1/sh/c /mnt/cache/sh/c
     { row "$action" d sh/a/e; row "$action" d sh/b/e; row "$action" d sh/c/e; } | list
     run_moves
-    check "the primary's files keep their content" "keep keep" "$(cat /mnt/cache/sh/a/e /mnt/cache/sh/b 2>&1 | paste -sd' ')"
+    content_is /mnt/cache/sh/a/e keep
+    content_is /mnt/cache/sh/b keep
     check "the link stays" /mnt/disk1/sh/c "$(readlink /mnt/cache/sh/c)"
     cache_is sh sh/a sh/a/e sh/b sh/c
     holds disk1 sh sh/a sh/a/e sh/b sh/b/e sh/c sh/c/e

@@ -203,7 +203,8 @@ plan sh/v/s.txt sh/v/t.txt
 actions "sync from primary: sh/v/s.txt
 sync from primary: sh/v/t.txt"
 run_moves
-check "the copies hold the new content" "a longer file y" "$(cat /mnt/user0/sh/v/s.txt /mnt/user0/sh/v/t.txt | paste -sd' ')"
+content_is /mnt/user0/sh/v/s.txt "a longer file"
+content_is /mnt/user0/sh/v/t.txt y
 check "the record holds the new copies" "$( (line_of sh/v/s.txt; line_of sh/v/t.txt) | LC_ALL=C sort)" "$(LC_ALL=C sort "$SYNC_RECORD")"
 
 begin "with a share's own ctime setting on, a recorded copy of the same size stays as it is" synchronizeCache yes
