@@ -269,7 +269,7 @@ log_has 'Changed while being copied, and its outdated copy on the primary stays,
 log_has 'Still on the source after the move: "/mnt/disk1/sh/p/a.txt"'
 
 # the in-use helper gives no answer (exit 2) for the copy on the primary, which filesInUse treats as in use
-start "an outdated copy on the primary whose in-use check gave no answer stays, and is not said to be in use"
+start "an outdated copy on the primary whose in-use check gave no answer stays, and says its check gave none"
 mk disk1 sh/p/f.txt
 row 'move from secondary' f sh/p/f.txt | list
 changing_ln /mnt/disk1/sh/p/f.txt
