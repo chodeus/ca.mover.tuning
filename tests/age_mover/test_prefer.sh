@@ -112,6 +112,7 @@ for fail in zfs unmounted unlisted mkdir chown; do
     # the pool's type was read before it left: as when it is stopped while the mover runs
     unlisted)
         : >"$T/zfs"
+        # shellcheck disable=SC2034 # read by is_zfs_pool
         POOL_FSTYPE_CACHE[cache]=zfs
         why="no ZFS dataset is mounted at /mnt/cache"
         ;;
