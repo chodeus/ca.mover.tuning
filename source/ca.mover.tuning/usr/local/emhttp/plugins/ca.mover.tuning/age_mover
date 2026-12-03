@@ -3149,8 +3149,8 @@ installNoReplace() {
             ! same_copy "$SOURCE/$rel" "$DESTINATION/$rel" || { logged rm -f -- "$SOURCE/$rel" && removed=$((removed + 1)); } || rc=1
         done
     fi
-    # a copy linked before its source changed goes again, unless written since, open, a name of its group left the source,
-    # or its removal fails
+    # a copy linked before its source changed goes again, unless written since, in use or not checkable, a name of its group
+    # left the source, or its removal fails
     for rel in "${!linked[@]}"; do
         [ -e "$SOURCE/$rel" ] && ! same_copy "$SOURCE/$rel" "$DESTINATION/$rel" &&
             [ "$(stat -c '%d:%i %s %.9Y' -- "$DESTINATION/$rel" 2>/dev/null)" = "${linked[$rel]}" ] || continue

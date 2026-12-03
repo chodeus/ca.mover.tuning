@@ -255,6 +255,7 @@ mkdir -p /mnt/disk1/sh/q /mnt/cache/sh/q
 ln /mnt/disk1/sh/p/a.txt /mnt/disk1/sh/q/b.txt
 { row 'move from secondary' f sh/p/a.txt; row 'move from secondary' f sh/q/b.txt; } | list
 standin stat '[ "$*" != "-L -c %d -- /mnt/cache/sh/q" ] || { echo 4242; exit; }'
+# shellcheck disable=SC2016 # the stand-in expands its own $@
 standin rsync 'case "${@: -1}" in /mnt/cache/sh/q/.ca.mover.tuning.*) printf "more\n" >>/mnt/disk1/sh/p/a.txt ;; esac'
 run_moves
 rm -f "$T/bin/rsync"
@@ -286,6 +287,7 @@ start "filesInUse says on each call whether its check gave an answer"
 FILES_IN_USE_CMD=(bash -c 'exit 2' x)
 filesInUse /mnt/cache/x
 check "after no answer" yes "$FILE_IN_USE_UNCHECKED"
+# shellcheck disable=SC2034 # read by filesInUse
 FILES_IN_USE_CMD=(true)
 filesInUse /mnt/cache/x
 check "after an answer that follows no answer" no "$FILE_IN_USE_UNCHECKED"
