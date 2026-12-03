@@ -3079,17 +3079,19 @@ ontoPrimary() { towardPrimary && [ "$FILETYPE" = f ]; }
 # a row Unraid's move takes: a sync always goes to rsync, and an ALREADY_THERE row to installNoReplace
 byUnraidMove() { [[ "$ACTION" =~ "move" && "$MOVE_FILES_TOOL" = "move" ]] && [ "$ALREADY_THERE" != 1 ]; }
 
-# whether every name of the row still on the source has its same copy on the destination, and one does; a link on the
-# way can make that name the source itself
-allThere() {
-    local f rel n=0
+# whether a name of the row still on the source has its same copy on the destination, in test mode also one an earlier
+# row put there; none may be the source itself, through a link on the way
+anyThere() {
+    local f rel there=1
     for f in "${SYNCED_FILES_ARR[@]}"; do
         rel=${f#"$SOURCE/./"}
-        [ -e "$SOURCE/$rel" ] || continue
-        same_copy "$SOURCE/$rel" "$DESTINATION/$rel" && [ ! "$SOURCE/$rel" -ef "$DESTINATION/$rel" ] || return 1
-        n=$((n + 1))
+        [ ! "$SOURCE/$rel" -ef "$DESTINATION/$rel" ] || return 1
+        if same_copy "$SOURCE/$rel" "$DESTINATION/$rel" || { [ "$TESTMODE" = yes ] && [ -n "${TEST_THERE[$DESTINATION/$rel]}" ] &&
+            [ "${TEST_THERE[$DESTINATION/$rel]}" = "$(stat -c '%s %Y' -- "$SOURCE/$rel" 2>/dev/null)" ]; }; then
+            there=0
+        fi
     done
-    [ "$n" -gt 0 ]
+    return "$there"
 }
 
 # logs the names in DIFFERS (listDiffer caps them) and leaves the row, with GONE of its names gone from the source; a
@@ -3891,10 +3893,10 @@ processTheMoves() {
                 [ "$STAGE_ROW" = 0 ] && not_moved "$(( NBFILES > 0 ? NBFILES : 1 ))"
                 continue
             fi
-            # Unraid's move skips a name already at its target: installNoReplace removes the sources of a row onto the
-            # primary whose names are all there, as for rsync
+            # Unraid's move skips a name already at its target, leaving the file on the source or its hardlink group
+            # split: installNoReplace takes a row onto the primary with such a name, as for rsync
             ALREADY_THERE=0
-            if byUnraidMove && ontoPrimary && allThere; then ALREADY_THERE=1; fi
+            if byUnraidMove && ontoPrimary && anyThere; then ALREADY_THERE=1; fi
             # installNoReplace links one copy to every name: a name another writer replaced since planning is no longer the group's
             if [ "$link_group" = 1 ] && ontoPrimary && ! byUnraidMove &&
                 [ "$(stat -c '%d:%i' -- "${SYNCED_FILES_ARR[@]//\/.\//\/}" 2>/dev/null | sort -u | wc -l)" -gt 1 ]; then
@@ -4027,7 +4029,7 @@ processTheMoves() {
             else
                 # If action is sync/move and move files tool is rsync
                 if [ "$TESTMODE" = "yes" ] && [ "$ALREADY_THERE" = 1 ]; then
-                    mvlogger "TEST MODE: Would only remove the source, as the primary already holds the same file: $SYNCED_FILES"
+                    mvlogger "TEST MODE: Would move as with the Rsync tool, as Unraid's move skips the same file already on the primary: $SYNCED_FILES"
                 elif [ "$TESTMODE" = "yes" ]; then
                     mvlogger "TEST MODE: Would $rsync_action using rsync utility"
                 else

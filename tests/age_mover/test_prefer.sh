@@ -38,7 +38,7 @@ holds user0
 counter MOVEDFILES 1
 
 for mode in no yes; do
-    begin "Unraid's move tool $([ $mode = yes ] && echo 'in test mode names as one to remove' || echo removes) the array copy of a file already on the pool" \
+    begin "Unraid's move tool $([ $mode = yes ] && echo 'would remove, in test mode,' || echo removes) the array copy of a file already on the pool" \
         movefilesTool move cleanFolders yes testmode $mode
     mk disk1 sh/p/f.txt
     mkdir -p /mnt/cache/sh/p && cp -a /mnt/disk1/sh/p/f.txt /mnt/cache/sh/p/f.txt
@@ -47,7 +47,7 @@ for mode in no yes; do
     content_is /mnt/cache/sh/p/f.txt x
     if [ $mode = yes ]; then
         holds disk1 sh sh/p sh/p/f.txt
-        log_has 'TEST MODE: Would only remove the source, as the primary already holds the same file: "/mnt/disk1/./sh/p/f.txt"'
+        log_has "TEST MODE: Would move as with the Rsync tool, as Unraid's move skips the same file already on the primary: \"/mnt/disk1/./sh/p/f.txt\""
         log_lacks 'Would stay on the source'
     else
         holds disk1 sh
@@ -98,16 +98,16 @@ log_has 'Left where they are, as their copies on the primary are separate files,
 counter MOVEDFILES 0
 counter NOTMOVEDFILES 2
 
-begin "Unraid's move tool still takes a linked pair with one name not yet on the pool, and leaves the other for a later run" movefilesTool move
+begin "Unraid's move tool links a linked pair's name not yet on the pool to its copy there, and removes the pair from the array" movefilesTool move
 mk disk1 sh/p/a.txt && ln /mnt/disk1/sh/p/a.txt /mnt/disk1/sh/p/b.txt
 mkdir -p /mnt/cache/sh/p && cp -p /mnt/disk1/sh/p/a.txt /mnt/cache/sh/p/a.txt
 { row 'move from secondary' f sh/p/a.txt; row 'move from secondary' f sh/p/b.txt; } | list
 run_moves
-holds disk1 sh sh/p sh/p/a.txt
-cache_is sh sh/p sh/p/a.txt sh/p/b.txt
-log_has 'Still on the source after the move: "/mnt/disk1/sh/p/a.txt"'
-counter MOVEDFILES 1
-counter NOTMOVEDFILES 1
+holds disk1 sh sh/p
+one_file /mnt/cache/sh/p/a.txt /mnt/cache/sh/p/b.txt
+log_lacks 'Still on the source'
+counter MOVEDFILES 2
+counter NOTMOVEDFILES 0
 
 begin "Unraid's move tool removes the name left of a linked pair already on the pool, the other gone before its turn" movefilesTool move
 mk disk1 sh/p/a.txt && ln /mnt/disk1/sh/p/a.txt /mnt/disk1/sh/p/b.txt
@@ -127,6 +127,6 @@ row 'move from secondary' f sh/p/f.txt | list
 rm /mnt/disk1/sh/p/f.txt
 run_moves
 log_has 'TEST MODE: Would move using Unraid move utility'
-log_lacks 'Would only remove the source'
+log_lacks 'as with the Rsync tool'
 
 finish
