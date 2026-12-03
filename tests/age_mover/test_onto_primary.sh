@@ -248,6 +248,49 @@ run_moves
 content_is /mnt/cache/sh/p/f.txt x more
 counter MOVEDFILES 1
 
+# the source changes during the second filesystem's copy, so b.txt's source goes and a.txt's copy, linked before, stays
+start "a group's copy linked before its source changed stays when another name of the group left the source, and says so"
+mk disk1 sh/p/a.txt
+mkdir -p /mnt/disk1/sh/q /mnt/cache/sh/q
+ln /mnt/disk1/sh/p/a.txt /mnt/disk1/sh/q/b.txt
+{ row 'move from secondary' f sh/p/a.txt; row 'move from secondary' f sh/q/b.txt; } | list
+standin stat '[ "$*" != "-L -c %d -- /mnt/cache/sh/q" ] || { echo 4242; exit; }'
+standin rsync 'case "${@: -1}" in /mnt/cache/sh/q/.ca.mover.tuning.*) printf "more\n" >>/mnt/disk1/sh/p/a.txt ;; esac'
+run_moves
+rm -f "$T/bin/rsync"
+hash -r
+cache_is sh sh/p sh/p/a.txt sh/q sh/q/b.txt
+holds disk1 sh sh/p sh/p/a.txt sh/q
+content_is /mnt/cache/sh/p/a.txt x
+content_is /mnt/cache/sh/q/b.txt x more
+content_is /mnt/disk1/sh/p/a.txt x more
+log_has 'Changed while being copied, and its outdated copy on the primary stays, as another name of its group left the source: the share shows "/mnt/cache/sh/p/a.txt" until you remove it; the newer file stays at "/mnt/disk1/sh/p/a.txt"'
+log_has 'Still on the source after the move: "/mnt/disk1/sh/p/a.txt"'
+
+# the in-use helper gives no answer (exit 2) for the copy on the primary, which filesInUse treats as in use
+start "an outdated copy on the primary whose in-use check gave no answer stays, and is not said to be in use"
+mk disk1 sh/p/f.txt
+row 'move from secondary' f sh/p/f.txt | list
+changing_ln /mnt/disk1/sh/p/f.txt
+for c in perl fuser; do standin "$c" 'case " $* " in *" /mnt/cache/"*) exit 2 ;; esac'; done
+run_moves
+rm -f "$T/bin/perl" "$T/bin/fuser"
+hash -r
+content_is /mnt/cache/sh/p/f.txt x
+content_is /mnt/disk1/sh/p/f.txt x more
+log_has 'A file could not be checked for use'
+log_has 'Changed while being copied, and its outdated copy on the primary could not be checked for use: the share shows "/mnt/cache/sh/p/f.txt" until you remove it; the newer file stays at "/mnt/disk1/sh/p/f.txt"'
+counter NOTMOVEDFILES 1
+
+start "filesInUse says on each call whether its check gave an answer"
+FILES_IN_USE_CMD=(bash -c 'exit 2' x)
+filesInUse /mnt/cache/x
+check "after no answer" yes "$FILE_IN_USE_UNCHECKED"
+FILES_IN_USE_CMD=(true)
+filesInUse /mnt/cache/x
+check "after an answer that follows no answer" no "$FILE_IN_USE_UNCHECKED"
+unset FILES_IN_USE_CMD FILE_IN_USE_UNCHECKED FILE_IN_USE_FAILURE_LOGGED
+
 # the stand-in changes the source between the check before the link and the link
 start "a move from secondary of a name changed on the source as its copy is linked takes that copy off the primary again"
 mk disk1 sh/p/f.txt

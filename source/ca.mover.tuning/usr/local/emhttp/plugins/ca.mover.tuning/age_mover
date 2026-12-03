@@ -1325,7 +1325,7 @@ copyHold() {
 }
 
 # While tool $1 copies the current row: each second, holds an rsync copy while the run is paused, and every 5 s rewrites
-# the progress rows for counted file $3 of $2 bytes. Unraid move copies inside shfs, which serves every share, so its
+# the progress rows for file $3 of $2 bytes. Unraid move copies inside shfs, which serves every share, so its
 # copy is never held: the run holds before its next row. move advances in steps of up to 2 GiB; rsync as it reads.
 copyWatch() {
     local best=0 got n=0
@@ -1352,7 +1352,7 @@ copyWatch() {
     done
 }
 
-# Runs copyWatch while tool $1 moves or syncs the current row, whose present names follow; only a counted file shows
+# Runs copyWatch while tool $1 moves or syncs the current row, whose present names follow; only a file row shows
 # its bytes. copyWatchStop must end it before the next status write, so the two never write at once.
 copyWatchStart() {
     local file=""
@@ -3151,12 +3151,15 @@ installNoReplace() {
     fi
     # a copy linked before its source changed goes again, unless written since, open, a name of its group left the source,
     # or its removal fails
-    [ "$removed" -gt 0 ] || for rel in "${!linked[@]}"; do
+    for rel in "${!linked[@]}"; do
         [ -e "$SOURCE/$rel" ] && ! same_copy "$SOURCE/$rel" "$DESTINATION/$rel" &&
             [ "$(stat -c '%d:%i %s %.9Y' -- "$DESTINATION/$rel" 2>/dev/null)" = "${linked[$rel]}" ] || continue
+        if [ "$removed" -gt 0 ]; then
+            why="stays, as another name of its group left the source"
         # the in-use check a move makes of its source; a writer that opens the copy after it is every unlink's window
-        if [ "$MOVE_IN_USE" != yes ] && filesInUse "$DESTINATION/$rel"; then
+        elif [ "$MOVE_IN_USE" != yes ] && filesInUse "$DESTINATION/$rel"; then
             why="is in use"
+            [ "$FILE_IN_USE_UNCHECKED" != yes ] || why="could not be checked for use"
         elif logged rm -f -- "$DESTINATION/$rel"; then
             mvlogger "Changed while being copied, left for a later run: $(qp "$SOURCE/$rel")"
             continue
@@ -3387,15 +3390,17 @@ namesOutsidePlan() {
     printf -v "$var" '%s names, %s planned' "$now" "$planned"
 }
 
-# Succeeds when a path is in use or when FILES_IN_USE_CMD gives no answer, which it logs once per run through
-# processTheMoves' FILE_IN_USE_FAILURE_LOGGED
+# Succeeds when a path is in use or when FILES_IN_USE_CMD gives no answer (FILE_IN_USE_UNCHECKED=yes), which it logs
+# once per run through processTheMoves' FILE_IN_USE_FAILURE_LOGGED
 filesInUse() {
     local rc
+    FILE_IN_USE_UNCHECKED=no
     if "${FILES_IN_USE_CMD[@]}" "$@" 2>/dev/null; then rc=0; else rc=$?; fi
     case "$rc" in
     0) return 0 ;;
     1) return 1 ;;
     esac
+    FILE_IN_USE_UNCHECKED=yes
     if [ "$FILE_IN_USE_FAILURE_LOGGED" != yes ]; then
         mvlogger "A file could not be checked for use, so it stays where it is until a later run. Set 'Move files that are in use' to Yes to move such files anyway."
         FILE_IN_USE_FAILURE_LOGGED=yes
@@ -3747,7 +3752,7 @@ processTheMoves() {
     local DATASET_PROBLEM_LEVEL=""
     local top ds notice_lines stopped=""
     # set by filesInUse the first time a file cannot be checked
-    local FILE_IN_USE_FAILURE_LOGGED=no
+    local FILE_IN_USE_FAILURE_LOGGED=no FILE_IN_USE_UNCHECKED=no
     local -a FILES_IN_USE_CMD=()
     chooseFilesInUseCheck
 
