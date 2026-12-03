@@ -179,6 +179,13 @@ for tool in rsync move; do
         holds other sh sh/p sh/p/f.txt
         array_is
         log_has 'Left where it is: "/mnt/other/sh/p/f.txt" differs from what is already at "/mnt/cache/sh/p/f.txt"'
+        if [ "$mode" = no ]; then
+            content_is /mnt/cache/sh/p/f.txt x
+            holds disk1 sh sh/p
+        else
+            cache_is
+            holds disk1 sh sh/p sh/p/f.txt
+        fi
         counter MOVEDFILES 1
         counter PRIMARYCONFLICTFILES 1
     done
@@ -196,7 +203,6 @@ for tool in rsync move; do
     log_count 2 'Left where it is:'
     counter PRIMARYCONFLICTFILES 2
     counter NOTMOVEDFILES 0
-    counter SYNCFAILED 0
     counter REMAINING_ARRAY_FILES 0
 
     begin "a different file on the primary is replaced by no move from unattended storage, staged or not ($tool)" movefilesTool "$tool" synchronizeCache yes

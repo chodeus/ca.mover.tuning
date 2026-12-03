@@ -544,6 +544,7 @@ holds other sh sh/x sh/x/a.txt sh/x/b.txt
 check "the unattended storage keeps the group" 2 "$(stat -c %h /mnt/other/sh/x/a.txt)"
 cache_is sh sh/x sh/x/a.txt
 log_has "$err"
+log_has 'Still on the source after the move: "/mnt/other/sh/x/a.txt"'
 log_has 'Did not arrive: "/mnt/other/sh/x/b.txt"'
 counter MOVEDFILES 0
 counter NOTMOVEDFILES 2
@@ -586,6 +587,7 @@ run_moves
 content_is /mnt/cache/sh/x/f.txt x
 content_is /mnt/other/sh/x/f.txt x more
 log_has "$err"
+log_has 'Still on the source after the move: "/mnt/other/sh/x/f.txt"'
 counter MOVEDFILES 0
 counter NOTMOVEDFILES 1
 
