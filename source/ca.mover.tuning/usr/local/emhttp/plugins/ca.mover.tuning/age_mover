@@ -124,7 +124,12 @@ PRIMARYCONFLICTFILES=0
 STALEREMOVED=0
 STALENOTREMOVED=0
 DIFFERNAMES=0
+LINKEDFILES=0
 SYNCFAILED=0
+# "FILE|KEY" lines, one each time getMoverSettings reads a setting as Run once: the end of the run resets only these
+RUN_ONCE_READ=""
+# a config file each time getMoverSettings reads its own Synchronize as Yes: a run that synced sets lastCacheSync only in these
+SYNC_MARK_READ=""
 COUNT_SECONDARY_FILES=0
 overrideFlag=0
 UNRAID_MOVER_LOGLEVEL=0
@@ -558,11 +563,6 @@ whole() {
     printf -v "$1" '%s' "$((10#$2))"
 }
 
-# overrideActive FILE: whether the share override FILE is turned on
-overrideActive() {
-    [ "$(cfg_read "$1" moverOverride)" = yes ]
-}
-
 #Moved variable assignment into a function
 getMoverSettings() {
     #Use the config file instead of input variables (ease execution from command line)
@@ -799,11 +799,7 @@ getMoverSettings() {
     else
         if [ "$(cfg filelistf)" = "yes" ]; then
             SKIPFILESLIST=$(cfg filelistv)
-            if grep -q '^[[:space:]]\|[[:space:]]$' <<<"$SKIPFILESLIST"; then
-                TRIMMED_SKIPFILESLIST=$(sed 's/^[[:space:]]\+\|[[:space:]]\+$//g' <<<"$SKIPFILESLIST")
-                sed -i "s|filelistv=\"$SKIPFILESLIST\"|filelistv=\"$TRIMMED_SKIPFILESLIST\"|g" "$config_file"
-                SKIPFILESLIST=$TRIMMED_SKIPFILESLIST
-            fi
+            trim SKIPFILESLIST
             mvlogger "Skip file list: $SKIPFILESLIST"
         else
             SKIPFILESLIST=""
@@ -850,7 +846,7 @@ getMoverSettings() {
     else
         REBALANCESHARES=$(cfg rebalanceShares)
         [ "$REBALANCESHARES" != "no" ] && mvlogger "Rebalance shares: $REBALANCESHARES"
-        [ "$REBALANCESHARES" = "run-once" ] && REBALANCESHARES="yes"
+        [ "$REBALANCESHARES" = "run-once" ] && REBALANCESHARES="yes" && RUN_ONCE_READ+="$config_file|rebalanceShares"$'\n'
     fi
 
     if [ -z "$(cfg sizef)" ]; then
@@ -894,10 +890,12 @@ getMoverSettings() {
             cfg_default synchronizeCache no
             SYNCHRONIZECACHE="no"
         fi
+        [ "$SYNCHRONIZECACHE" = yes ] && SYNC_MARK_READ+="$config_file"$'\n'
         LASTCACHESYNC=$(cfg lastCacheSync)
 
     elif [ -n "$(cfg synchronizeCache)" ]; then
         SYNCHRONIZECACHE=$(cfg synchronizeCache)
+        [ "$SYNCHRONIZECACHE" = yes ] && SYNC_MARK_READ+="$config_file"$'\n'
         # the mark goes with the setting: a share without its own keeps the global mark
         LASTCACHESYNC=$(cfg lastCacheSync)
     fi
@@ -922,7 +920,7 @@ getMoverSettings() {
         if [ "$RESYNCHRONIZECACHE" != "no" ]; then
             mvlogger "Resynchronize Primary to Secondary: $RESYNCHRONIZECACHE"
         fi
-        [ "$RESYNCHRONIZECACHE" = "run-once" ] && RESYNCHRONIZECACHE="yes"
+        [ "$RESYNCHRONIZECACHE" = "run-once" ] && RESYNCHRONIZECACHE="yes" && RUN_ONCE_READ+="$config_file|resynchronizeCache"$'\n'
     fi
 
     if [ -z "$(cfg sizefSync)" ]; then
@@ -1071,15 +1069,21 @@ getMoverSettings() {
     fi
 }
 
+# resetRunOnceMoverSettings: each RUN_ONCE_READ setting still on Run once back to No, so one set during the run waits for
+# the next; the log says what each now reads, or that it could not be written (and why) and so runs again next time
 resetRunOnceMoverSettings() {
-    local config_file="$1"
-
-    if grep -q "run-once" "$config_file"; then
-        mvlogger "Reset 'Run-once' settings to 'no' in $config_file"
-        sed 's|"run-once"|"no"|g' -i "$config_file"
-        #else
-        #mvlogger "No run-once settings to reset in $config_file"
-    fi
+    local entry config_file key err now
+    while IFS= read -r entry; do
+        config_file=${entry%|*} key=${entry##*|}
+        [ "$(cfg_read "$config_file" "$key")" = run-once ] || continue
+        err=$(cfg_set "$config_file" "$key" no 2>&1)
+        now=$(cfg_read "$config_file" "$key")
+        if [ "$now" = run-once ]; then
+            mvlogger "Could not reset $key from 'run-once' to 'no' in $config_file${err:+ (${err##*: })}, so it runs again next time"
+        else
+            mvlogger "Reset $key from 'run-once' to '$now' in $config_file"
+        fi
+    done < <(printf '%s' "$RUN_ONCE_READ" | sort -u)
 }
 
 unraid_empty_disks() {
@@ -3338,6 +3342,22 @@ chooseFilesInUseCheck() {
     fi
 }
 
+# namesOutsidePlan VAR INODE NAME...: succeeds when file INODE has more links than the NAMEs still holding it, setting
+# VAR to "<links> names, <names> planned"; like qpAll, it costs the caller no subshell
+namesOutsidePlan() {
+    local var=$1 inode=$2 name name_inode name_links planned=0 now=0
+    shift 2
+    for name; do
+        read -r name_inode name_links < <(stat -c '%i %h' -- "$name" 2>/dev/null) || continue
+        # a name that now holds another file is not one of this file's names
+        [ "$name_inode" != "$inode" ] && continue
+        planned=$((planned + 1))
+        [ "$name_links" -gt "$now" ] && now=$name_links
+    done
+    [ "$now" -gt "$planned" ] || return 1
+    printf -v "$var" '%s names, %s planned' "$now" "$planned"
+}
+
 # Succeeds when a path is in use or when FILES_IN_USE_CMD gives no answer, which it logs once per run through
 # processTheMoves' FILE_IN_USE_FAILURE_LOGGED
 filesInUse() {
@@ -3849,6 +3869,15 @@ processTheMoves() {
                 continue
             fi
 
+            # a name linked or renamed since planning is outside this row: moving the others would leave it behind as a
+            # second copy, so the row waits for a later run to plan it again. A sync keeps its source
+            if [[ "$ACTION" =~ "move" && "$FILETYPE" = "f" ]] && namesOutsidePlan NAMES_NOW "$INODE" "${SYNCED_FILES_ARR[@]//\/.\//\/}"; then
+                mvlogger "Has names outside this run's plan ($NAMES_NOW), left for a later run: $SYNCED_FILES"
+                if [ "$STAGE_ROW" = 1 ]; then STAGED_INUSE[$chain_key]=linked; else LINKEDFILES=$((LINKEDFILES + NBFILES)); fi
+                [ "$ACTION" = "move from primary" ] && SYNCFAILED=1
+                continue
+            fi
+
             # An open name keeps its source copy alive, so moving it frees nothing: skip it like Unraid's move.
             # filesInUse takes an exclusive lease at this point, or uses fuser when leases are unavailable.
             if [ "$MOVE_IN_USE" != "yes" ] && [[ "$ACTION" =~ "move" && "$FILETYPE" = "f" ]] && [ "$NBFILES" -gt 0 ] && filesInUse "${SYNCED_FILES_ARR[@]//\/.\//\/}"; then
@@ -3858,9 +3887,9 @@ processTheMoves() {
                 [ "$ACTION" = "move from primary" ] && SYNCFAILED=1
                 continue
             fi
-            # a chain whose staged move was in use is left whole for a later run; its sync mark must wait too
+            # a chain whose staged move was in use or had names outside the plan is left whole for a later run; its sync mark must wait too
             if [ "$ACTION" = "sync unattended to secondary" ] && [ -n "${STAGED_INUSE[$chain_key]}" ]; then
-                INUSEFILES=$((INUSEFILES + NBFILES))
+                if [ "${STAGED_INUSE[$chain_key]}" = linked ]; then LINKEDFILES=$((LINKEDFILES + NBFILES)); else INUSEFILES=$((INUSEFILES + NBFILES)); fi
                 SYNCFAILED=1
                 continue
             fi
@@ -4288,6 +4317,7 @@ processTheMoves() {
     done
 
     [ "$INUSEFILES" -gt 0 ] && mvlogger "$INUSEFILES files were in use and stay on the source until a later run"
+    [ "$LINKEDFILES" -gt 0 ] && mvlogger "$LINKEDFILES files have names outside this run's plan and stay on the source until a later run"
     mvlogger "$(titleLine "Cleaning up" '-')"
     movesEnd
     moverStep "Cleaning up"
@@ -4321,19 +4351,14 @@ processTheMoves() {
         awk -F'|' '$11 ~ /^sync / { found = 1; exit } END { exit !found }' "$MOVER_ACTIONLIST"; then
         EPOCH=$(date --date="${NOW:0:4}-${NOW:5:2}-${NOW:8:2} ${NOW:11:2}:${NOW:13:2}:${NOW:15:2}" +%s)
 
-        mvlogger "Set last sync date in config file/s: $EPOCH = $NOW"
-        # Check main config and overrides if last sync date exist, then edit or add it to configs
-        for config_file in "$MOVERTUNINGCFGFILE" "${MOVERTUNING_OVERRIDE_CFGFOLDER}"/*.cfg; do
-            # If config file exist
-            if [[ -f "$config_file" ]]; then
-                # an override is read only while it is active, so an inactive one keeps its mark for when it is enabled again
-                # through cfg, so a Yes written with the spacing cfg accepts moves the mark too
-                if [ "$(cfg synchronizeCache "$config_file")" = yes ] && { [ "$config_file" = "$MOVERTUNINGCFGFILE" ] || overrideActive "$config_file"; }; then
-                    cfg_set "$config_file" lastCacheSync "$EPOCH"
-                    mvDebuglogger "Sync Cache: $SYNCHRONIZECACHE, Previous CacheSync: $LASTCACHESYNC, New CacheSync: $EPOCH, Config File: $config_file" "Set Last Sync Date to Config"
-                fi
+        local config_file err
+        while IFS= read -r config_file; do
+            if err=$(cfg_set "$config_file" lastCacheSync "$EPOCH" 2>&1); then
+                mvlogger "Set last sync date in $config_file: $EPOCH = $NOW"
+            else
+                mvlogger "Could not set last sync date in $config_file${err:+ (${err##*: })}"
             fi
-        done
+        done < <(printf '%s' "$SYNC_MARK_READ" | sort -u)
     fi
 
     restore_turbo
@@ -4558,12 +4583,7 @@ start() {
 
     #Reset run-once settings; a test mode run synced and rebalanced nothing, so it keeps them
     if [ ! -e $SOFTSTOPFILE ] && [ "$TESTMODE" != "yes" ]; then
-        for config_file in "$MOVERTUNINGCFGFILE" "${MOVERTUNING_OVERRIDE_CFGFOLDER}"/*.cfg; do
-            # If config file exist
-            if [ -f "$config_file" ]; then
-                resetRunOnceMoverSettings "$config_file"
-            fi
-        done
+        resetRunOnceMoverSettings
     fi
 
     mvDebuglogger "Reset run-once settings completed" "run-once settings END"

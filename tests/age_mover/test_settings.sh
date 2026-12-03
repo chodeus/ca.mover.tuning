@@ -140,7 +140,20 @@ global movingThreshold " 80" MOVINGPCTTHRESHOLD 85 "$MOV" \
     $'Moving threshold " 80" is not a whole number from 0 to 100: ignored\nUsing global (cache:yes) moving threshold: 85 %'
 global filelistv " /mnt/user/skip.txt " SKIPFILESLIST /mnt/user/skip.txt '^Skip file list' \
     'Skip file list: /mnt/user/skip.txt' filelistf yes
-check "the config holds the trimmed path" 'filelistv="/mnt/user/skip.txt"' "$(grep '^filelistv=' "$T/cfg")"
+check "the config keeps the path as written" 'filelistv=" /mnt/user/skip.txt "' "$(grep '^filelistv=' "$T/cfg")"
+STARTED=$((STARTED + 1))
+begin 'filelistv = " /mnt/user/a&b|[c].txt " (spaced key, sed characters): the path read trimmed, the config untouched' \
+    filelistf yes
+sed -i '/^filelistv=/d' "$T/cfg"
+printf '\n%s\n' 'filelistv = " /mnt/user/a&b|[c].txt "' >>"$T/cfg"
+cp "$T/cfg" "$T/cfg.want"
+unset SKIPFILESLIST
+getMoverSettings "$T/cfg" >/dev/null 2>"$T/setting.err"
+counter SKIPFILESLIST '/mnt/user/a&b|[c].txt'
+check "the config is as it was" "" "$(cmp "$T/cfg.want" "$T/cfg" 2>&1)"
+rm -f "$T/cfg.want"
+quiet
+ENDED=$((ENDED + 1))
 STARTED=$((STARTED + 1))
 begin 'spaces around the quotes: age= "yes" ' daysold 30
 sed -i '/^age=/d' "$T/cfg"
@@ -283,6 +296,121 @@ cp "$PLUGIN/age_mover" "$T/lone/"
 check "it stops before its command, and says why" "|1|cfg.sh" \
     "$("$T/lone/age_mover" --help 2>"$T/lone/err"; echo "|$?|$(grep -o 'cfg\.sh' "$T/lone/err" | head -n 1)")"
 rm -rf "$T/lone"
+ENDED=$((ENDED + 1))
+
+# cfg_set writes the new config beside the old and renames it into place, so a run reading it meanwhile still finds the key
+STARTED=$((STARTED + 1))
+CASE="cfg_set keeps the config's mode"
+printf 'testmode="no"\n' >"$T/set.cfg"
+chmod 640 "$T/set.cfg"
+cfg_set "$T/set.cfg" testmode yes
+check "the config" 'testmode="yes"' "$(cat "$T/set.cfg")"
+check "its mode" 640 "$(stat -c %a "$T/set.cfg")"
+rm -f "$T"/set.cfg*
+ENDED=$((ENDED + 1))
+STARTED=$((STARTED + 1))
+CASE="cfg_set whose write fails after dropping the old line"
+# 2050 bytes: without its 14-byte testmode line the rest fits a 2048-byte limit, and with the 15-byte new one it does not
+{ printf 'testmode="no"\n'; printf 'pad="%s"\n' "$(head -c 2029 /dev/zero | tr '\0' a)"; } >"$T/set.cfg"
+check "the config's size" 2050 "$(stat -c %s "$T/set.cfg")"
+cp "$T/set.cfg" "$T/set.want"
+check "cfg_set's status" "1|" "$( (trap '' XFSZ; ulimit -f 2; cfg_set "$T/set.cfg" testmode yes 2>/dev/null); echo "$?|")"
+check "the config is as it was" "" "$(cmp "$T/set.want" "$T/set.cfg" 2>&1)"
+check "no temporary file is left" "set.cfg set.want" "$(cd "$T" && echo set.*)"
+rm -f "$T"/set.*
+ENDED=$((ENDED + 1))
+STARTED=$((STARTED + 1))
+CASE="cfg_set on a missing config"
+check "cfg_set's status" 1 "$(cfg_set "$T/set.cfg" testmode yes 2>/dev/null; echo "$?")"
+check "it creates nothing" "set.*" "$(cd "$T" && echo set.*)"
+ENDED=$((ENDED + 1))
+
+# run_once <case> <config, printf %b> <config after, printf %b> <log lines>: the end of a run that read both settings
+# of that config as Run once
+run_once() {
+    STARTED=$((STARTED + 1))
+    begin "run-once reset: $1"
+    printf '%b' "$2" >"$T/ro.cfg"
+    RUN_ONCE_READ="$T/ro.cfg|rebalanceShares"$'\n'"$T/ro.cfg|resynchronizeCache"$'\n'
+    resetRunOnceMoverSettings >/dev/null 2>"$T/setting.err"
+    check "the config after" "$(printf '%b' "$3" | od -c)" "$(od -c "$T/ro.cfg")"
+    check "log lines naming run-once" "$4" "$(log | grep -F 'run-once')"
+    quiet
+    ENDED=$((ENDED + 1))
+}
+R="in $T/ro.cfg"
+run_once 'both, as the page writes them' 'rebalanceShares="run-once"\nage="yes"\nresynchronizeCache="run-once"\n' \
+    'age="yes"\nrebalanceShares="no"\nresynchronizeCache="no"\n' \
+    "Reset rebalanceShares from 'run-once' to 'no' $R"$'\n'"Reset resynchronizeCache from 'run-once' to 'no' $R"
+run_once 'unquoted' 'rebalanceShares=run-once\nage="yes"\n' 'age="yes"\nrebalanceShares="no"\n' \
+    "Reset rebalanceShares from 'run-once' to 'no' $R"
+run_once 'a spaced key after a BOM' '\xef\xbb\xbf resynchronizeCache = "run-once" \nage="yes"\n' 'age="yes"\nresynchronizeCache="no"\n' \
+    "Reset resynchronizeCache from 'run-once' to 'no' $R"
+run_once 'the last of two lines is Run once' 'rebalanceShares="yes"\nrebalanceShares="run-once"\n' 'rebalanceShares="no"\n' \
+    "Reset rebalanceShares from 'run-once' to 'no' $R"
+run_once 'the last of two lines is Yes' 'rebalanceShares="run-once"\nrebalanceShares="yes"\n' \
+    'rebalanceShares="run-once"\nrebalanceShares="yes"\n' ''
+run_once 'run-once as another setting'"'"'s value' 'filelistv="run-once"\nfilelistf="/mnt/user/run-once"\nrebalanceShares="no"\n' \
+    'filelistv="run-once"\nfilelistf="/mnt/user/run-once"\nrebalanceShares="no"\n' ''
+run_once 'nothing on Run once' 'rebalanceShares="no"\nresynchronizeCache="yes"' 'rebalanceShares="no"\nresynchronizeCache="yes"' ''
+STARTED=$((STARTED + 1))
+begin "run-once reset: a config the run cannot write"
+{
+    echo 'rebalanceShares="run-once"'
+    for i in $(seq 100); do echo "# line $i, so the config outgrows the file size limit below"; done
+} >"$T/ro.cfg"
+cp "$T/ro.cfg" "$T/ro.want"
+: >"$T/ro.log"
+# a limit above the fresh log's size but below the config's: writing the config fails, as on a full or read-only flash
+(
+    trap '' XFSZ
+    ulimit -f 2
+    # read twice, as the run reads the global config again after each share override: one try, one log line
+    RUN_ONCE_READ="$T/ro.cfg|rebalanceShares"$'\n'"$T/ro.cfg|rebalanceShares"$'\n'
+    MOVER_LOG=$T/ro.log resetRunOnceMoverSettings
+) >/dev/null 2>"$T/setting.err"
+check "the config is unchanged" "" "$(cmp "$T/ro.want" "$T/ro.cfg" 2>&1)"
+check "log lines naming run-once" "Could not reset rebalanceShares from 'run-once' to 'no' $R (File too large), so it runs again next time" \
+    "$(MOVER_LOG=$T/ro.log log | grep -F 'run-once')"
+quiet
+rm -f "$T"/ro.*
+ENDED=$((ENDED + 1))
+
+STARTED=$((STARTED + 1))
+begin "run-once reset: both read as Run once by the run" rebalanceShares run-once resynchronizeCache run-once
+RUN_ONCE_READ=""
+getMoverSettings "$T/cfg" >/dev/null 2>"$T/setting.err"
+: >"$MOVER_LOG"
+resetRunOnceMoverSettings >/dev/null 2>>"$T/setting.err"
+check "the config reads No for both" "no no" "$(cfg_read "$T/cfg" rebalanceShares) $(cfg_read "$T/cfg" resynchronizeCache)"
+check "log lines naming run-once" "Reset rebalanceShares from 'run-once' to 'no' in $T/cfg"$'\n'"Reset resynchronizeCache from 'run-once' to 'no' in $T/cfg" \
+    "$(log | grep -F 'run-once')"
+quiet
+ENDED=$((ENDED + 1))
+STARTED=$((STARTED + 1))
+begin "run-once reset: Run once chosen while the run went on" rebalanceShares no
+RUN_ONCE_READ=""
+getMoverSettings "$T/cfg" >/dev/null 2>"$T/setting.err"
+sed -i 's/^rebalanceShares=.*/rebalanceShares="run-once"/' "$T/cfg"
+: >"$MOVER_LOG"
+resetRunOnceMoverSettings >/dev/null 2>>"$T/setting.err"
+check "the config keeps it for the next run" run-once "$(cfg_read "$T/cfg" rebalanceShares)"
+check "log lines naming run-once" "" "$(log | grep -F 'run-once')"
+quiet
+ENDED=$((ENDED + 1))
+STARTED=$((STARTED + 1))
+begin "run-once reset: a share override's Run once, read by the run"
+mkdir -p "$T/shareOverrideConfig"
+printf '%s\n' 'moverOverride="yes"' 'rebalanceShares="run-once"' >"$T/shareOverrideConfig/sh.cfg"
+RUN_ONCE_READ=""
+getMoverSettings "$T/shareOverrideConfig/sh.cfg" yes >/dev/null 2>"$T/setting.err"
+: >"$MOVER_LOG"
+resetRunOnceMoverSettings >/dev/null 2>>"$T/setting.err"
+check "the override reads No" no "$(cfg_read "$T/shareOverrideConfig/sh.cfg" rebalanceShares)"
+check "log lines naming run-once" "Reset rebalanceShares from 'run-once' to 'no' in $T/shareOverrideConfig/sh.cfg" \
+    "$(log | grep -F 'run-once')"
+quiet
+rm -rf "$T/shareOverrideConfig"
 ENDED=$((ENDED + 1))
 
 CASE=test_settings.sh
