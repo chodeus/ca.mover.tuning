@@ -743,11 +743,14 @@ planned 'shareUseCache="only"\nshareCachePool="cache"' "move unattended to prima
 content_is /mnt/cache/sh/f.txt x
 holds disk1 sh
 
-start "Rebalance moves a cache:only share's file on an array disk to its pool, making the share's folder there" rebalanceShares yes
+start "Rebalance moves a cache:only share's file on an array disk to its pool, making the share's folder there, owned as on the disk" \
+    rebalanceShares yes
 mk disk1 sh/f.txt
+chown 99:100 /mnt/disk1/sh && chmod 777 /mnt/disk1/sh
 planned 'shareUseCache="only"\nshareCachePool="cache"' "move unattended to primary|/mnt/disk1|/mnt/cache|sh/f.txt"
 content_is /mnt/cache/sh/f.txt x
 holds disk1 sh
+check "the folder's owner and mode" "99:100 777" "$(stat -c '%u:%g %a' /mnt/cache/sh)"
 plan_log_has 'Created "/mnt/cache/sh" for the files that come to it'
 
 start "a cache:only share with no folder on its pool nor on other storage is skipped, with Rebalance on" rebalanceShares yes

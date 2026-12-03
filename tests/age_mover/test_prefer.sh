@@ -78,6 +78,13 @@ for fs in xfs zfs; do
     fi
 done
 
+begin "a cache:prefer share's rows for its hidden and skipped files name its pool, where they are" ignoreHidden yes filetypesf yes \
+    filetypesv iso
+mk cache sh/a.iso sh/.h
+mk disk1 sh/f.txt
+planned "$prefer" "move from secondary|/mnt/disk1|/mnt/cache|sh/f.txt"$'\n'"keep on primary|/mnt/cache|none|sh/ hidden files"$'\n'"keep on primary|/mnt/cache|none|sh/**/*.iso"
+check "the rows' names" "/mnt/cache/sh/ hidden files"$'\n'"/mnt/cache/sh/**/*.iso" "$(awk -F'|' '$4 == "skipped" { print $13 }' "$T/filtered")"
+
 begin "in test mode, a cache:prefer share whose pool holds no folder of it only says it would make one, and counts no hidden or skipped file there" \
     testmode yes ignoreHidden yes filetypesf yes filetypesv iso
 mk disk1 sh/f.txt

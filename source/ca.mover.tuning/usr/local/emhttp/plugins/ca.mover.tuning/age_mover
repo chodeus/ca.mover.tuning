@@ -1428,7 +1428,7 @@ makeShareFolder() {
     fi
     if ! is_zfs_pool "$PRIMARYSTORAGENAME"; then
         out=$(mkdir -- "$folder" 2>&1) || [ -d "$folder" ] || why=${out:-mkdir failed}
-    elif ! ds=$(zfs_dataset_at "/mnt/$PRIMARYSTORAGENAME") || [ -z "$ds" ]; then
+    elif ! ds=$(zfs_dataset_at "/mnt/$PRIMARYSTORAGENAME"); then
         why="no ZFS dataset is mounted at /mnt/$PRIMARYSTORAGENAME"
     elif ! out=$(zfs create "$ds/$SHARENAME" 2>&1); then
         why="zfs: $(zfs_reason "$out")"
