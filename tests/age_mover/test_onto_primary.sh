@@ -283,11 +283,12 @@ for inuse in no yes; do
     content_is /mnt/disk1/sh/p/f.txt x more
     if [ "$inuse" = no ]; then
         content_is /mnt/cache/sh/p/f.txt x
-        log_has 'Changed while being copied, and its copy on the primary is in use, so both stay: "/mnt/disk1/sh/p/f.txt"'
+        log_has 'Changed while being copied, and its outdated copy on the primary is in use: the share shows "/mnt/cache/sh/p/f.txt" until you remove it; the newer file stays at "/mnt/disk1/sh/p/f.txt"'
         log_lacks 'left for a later run'
     else
         cache_is sh sh/p
         log_has 'Changed while being copied, left for a later run: "/mnt/disk1/sh/p/f.txt"'
+        log_lacks 'its outdated copy on the primary'
     fi
     counter MOVEDFILES 0
     counter NOTMOVEDFILES 1
@@ -533,7 +534,7 @@ run_moves
 content_is /mnt/cache/sh/x/f.txt x
 content_is /mnt/other/sh/x/f.txt x more
 log_has "$err"
-log_has 'Outdated copy left on the primary, which the share shows until you remove it (its source changed while being copied): "/mnt/cache/sh/x/f.txt"'
+log_has 'Changed while being copied, and its outdated copy on the primary could not be removed: the share shows "/mnt/cache/sh/x/f.txt" until you remove it; the newer file stays at "/mnt/other/sh/x/f.txt"'
 log_lacks 'Changed while being copied, left for a later run'
 log_has 'Still on the source after the move: "/mnt/other/sh/x/f.txt"'
 counter MOVEDFILES 0

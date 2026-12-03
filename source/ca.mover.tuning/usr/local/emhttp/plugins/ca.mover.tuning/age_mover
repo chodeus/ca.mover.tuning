@@ -3113,7 +3113,7 @@ logged() {
 # name (DIFFERS: those a different file took meanwhile); a move then removes matching sources, none if DIFFERS has one
 # or installLink failed on one
 installNoReplace() {
-    local f rel rc=0 lrc=0 removed=0 need=() have=() dirs=()
+    local f rel why rc=0 lrc=0 removed=0 need=() have=() dirs=()
     local -A seen=() tmp_of=() linked=()
     DIFFERS=() INSTALL_TMPS=()
     ! presentHeld || return 1
@@ -3149,20 +3149,21 @@ installNoReplace() {
             ! same_copy "$SOURCE/$rel" "$DESTINATION/$rel" || { logged rm -f -- "$SOURCE/$rel" && removed=$((removed + 1)); } || rc=1
         done
     fi
-    # a copy linked before its source changed goes again, unless written since, open, or a name of its group left the source
+    # a copy linked before its source changed goes again, unless written since, open, a name of its group left the source,
+    # or its removal fails
     [ "$removed" -gt 0 ] || for rel in "${!linked[@]}"; do
         [ -e "$SOURCE/$rel" ] && ! same_copy "$SOURCE/$rel" "$DESTINATION/$rel" &&
             [ "$(stat -c '%d:%i %s %.9Y' -- "$DESTINATION/$rel" 2>/dev/null)" = "${linked[$rel]}" ] || continue
         # the in-use check a move makes of its source; a writer that opens the copy after it is every unlink's window
         if [ "$MOVE_IN_USE" != yes ] && filesInUse "$DESTINATION/$rel"; then
-            mvlogger "Changed while being copied, and its copy on the primary is in use, so both stay: $(qp "$SOURCE/$rel")"
-            continue
-        fi
-        if logged rm -f -- "$DESTINATION/$rel"; then
+            why="is in use"
+        elif logged rm -f -- "$DESTINATION/$rel"; then
             mvlogger "Changed while being copied, left for a later run: $(qp "$SOURCE/$rel")"
+            continue
         else
-            mvlogger "Outdated copy left on the primary, which the share shows until you remove it (its source changed while being copied): $(qp "$DESTINATION/$rel")"
+            why="could not be removed"
         fi
+        mvlogger "Changed while being copied, and its outdated copy on the primary $why: the share shows $(qp "$DESTINATION/$rel") until you remove it; the newer file stays at $(qp "$SOURCE/$rel")"
     done
     # for keptForDiffer: names can go during the copy
     GONE=0

@@ -193,19 +193,21 @@ for tool in rsync move; do
     counter NOTMOVEDFILES 0
     counter REMAINING_ARRAY_FILES 0
 
-    begin "a different file on the primary is replaced by no move from unattended storage ($tool)" movefilesTool "$tool"
+    begin "a different file on the primary is replaced by no move from unattended storage, nor holds the sync date ($tool)" movefilesTool "$tool" synchronizeCache yes
     mk other sh/y/f.txt
-    row 'move unattended to primary' f sh/y/f.txt | list
+    mk cache sh/s.txt
+    { row 'move unattended to primary' f sh/y/f.txt; row 'sync from primary' f sh/s.txt; } | list
     mkdir -p /mnt/cache/sh/y
     printf 'newer edit\n' >/mnt/cache/sh/y/f.txt
     run_moves
     content_is /mnt/cache/sh/y/f.txt "newer edit"
     holds other sh sh/y sh/y/f.txt
-    array_is
+    array_is sh sh/s.txt
     log_has 'Left where it is: "/mnt/other/sh/y/f.txt" differs from what is already at "/mnt/cache/sh/y/f.txt", which the share shows; remove the copy you do not want'
     counter PRIMARYCONFLICTFILES 1
     counter NOTMOVEDFILES 0
     counter REMAINING_UNATTENDED_FILES 0
+    log_has "Set last sync date in $T/cfg: 1767323045 = 2026-01-02T030405"
 done
 
 begin "a copy on the primary the same as the secondary's lets its move finish, and a folder row is never held for its folder there"
