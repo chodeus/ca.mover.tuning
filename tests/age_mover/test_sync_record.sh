@@ -1359,7 +1359,7 @@ counter STALEREMOVED 110
 counter STALENOTREMOVED 112
 check "max keeps its 101 copies and tenth its 11; ok and floor keep their share folders alone" "101 11 /mnt/user0/floor /mnt/user0/ok" \
     "$(ls /mnt/user0/max/s | wc -l) $(ls /mnt/user0/tenth/s | wc -l) $(find /mnt/user0/ok /mnt/user0/floor | LC_ALL=C sort | paste -sd' ')"
-log_has 'Warning: [max] 101 of the 1011 files recorded as synchronized are gone from "/mnt/cache/max" with a copy still on user0, more than 100 or a tenth of them at once: those copies are kept. If the files were deleted or renamed, set Remove stale copies on Secondary to Run once, or delete the copies from the share.'
+log_has 'Warning: [max] 101 of the 1011 files recorded as synchronized are gone from "/mnt/cache/max" with a copy still on user0, more than 100 or a tenth of them at once: those copies are kept. If the files were deleted or renamed, set Remove stale copies on Secondary (Mover Tuning settings) to Run once, or delete the copies from the share.'
 log_has 'Warning: [tenth] 11 of the 109 files recorded as synchronized are gone'
 
 begin "the limit counts gone files whose copy is still on Secondary, not those whose copy is gone too" synchronizeCache yes
@@ -1495,7 +1495,7 @@ counter STALENOTREMOVED 0
 array_is sh
 recorded user0/sh/k/1
 log_lacks 'files recorded as synchronized are gone'
-counter RUN_ONCE_READ "$T/cfg|removeStaleCopies|yes"$'\n'
+counter RUN_ONCE_READ "$T/cfg|removeStaleCopies"$'\n'
 : >"$MOVER_LOG"
 resetRunOnceMoverSettings
 check "the config reads Yes" yes "$(cfg_read "$T/cfg" removeStaleCopies)"
@@ -1505,7 +1505,7 @@ begin "Run once is used up by a run with no sync record yet" synchronizeCache ye
 mkdir -p "$T/record" /mnt/cache/sh /mnt/user0/sh
 : | list
 prune
-counter RUN_ONCE_READ "$T/cfg|removeStaleCopies|yes"$'\n'
+counter RUN_ONCE_READ "$T/cfg|removeStaleCopies"$'\n'
 
 begin "Run once stays set after a run that cannot remove the record's copy on the flash drive" synchronizeCache yes removeStaleCopies run-once
 kept sh/keep.txt

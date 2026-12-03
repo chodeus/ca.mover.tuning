@@ -432,15 +432,15 @@ quiet
 rm -rf "$T/shareOverrideConfig"
 ENDED=$((ENDED + 1))
 STARTED=$((STARTED + 1))
-begin "run-once reset: a setting the run used up goes back to its own value"
-printf '%s\n' 'removeStaleCopies="run-once"' 'rebalanceShares="run-once"' >"$T/ro.cfg"
-RUN_ONCE_READ="$T/ro.cfg|removeStaleCopies|yes"$'\n'"$T/ro.cfg|rebalanceShares"$'\n'
+begin "run-once reset: each goes back to its default, in a config whose path holds a |"
+printf '%s\n' 'removeStaleCopies="run-once"' 'rebalanceShares="run-once"' >"$T/r|o.cfg"
+RUN_ONCE_READ="$T/r|o.cfg|removeStaleCopies"$'\n'"$T/r|o.cfg|rebalanceShares"$'\n'
 resetRunOnceMoverSettings >/dev/null 2>"$T/setting.err"
-check "the config after" "yes no" "$(cfg_read "$T/ro.cfg" removeStaleCopies) $(cfg_read "$T/ro.cfg" rebalanceShares)"
-check "log lines naming run-once" "Reset rebalanceShares from 'run-once' to 'no' $R"$'\n'"Reset removeStaleCopies from 'run-once' to 'yes' $R" \
+check "the config after" "yes no" "$(cfg_read "$T/r|o.cfg" removeStaleCopies) $(cfg_read "$T/r|o.cfg" rebalanceShares)"
+check "log lines naming run-once" "Reset rebalanceShares from 'run-once' to 'no' in $T/r|o.cfg"$'\n'"Reset removeStaleCopies from 'run-once' to 'yes' in $T/r|o.cfg" \
     "$(log | grep -F 'run-once')"
 quiet
-rm -f "$T"/ro.*
+rm -f "$T/r|o.cfg"
 ENDED=$((ENDED + 1))
 
 CASE=test_settings.sh
