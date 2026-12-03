@@ -1439,7 +1439,7 @@ makeShareFolder() {
         why=${out:-chown or chmod failed}
     fi
     if [ -n "$why" ]; then
-        mvlogger_t "Share %s was skipped: its folder %s on the primary storage is missing and could not be created (%s). Its files stay where they are." \
+        mvlogger_t "Share %s was skipped: its folder %s on the primary storage was missing, and creating it failed (%s). Its files stay where they are." \
             "warning" "$SHARENAME" "$folder" "$why"
         return 1
     fi

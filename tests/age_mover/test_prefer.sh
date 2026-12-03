@@ -133,7 +133,7 @@ for fail in zfs unmounted unlisted mkdir chown; do
     rm -f "$T/bin/chown" && hash -r
     unset 'POOL_FSTYPE_CACHE[cache]'
     holds disk1 sh sh/f.txt
-    notices "warning|Share sh was skipped: its folder /mnt/cache/sh on the primary storage is missing and could not be created ($why). Its files stay where they are."
+    notices "warning|Share sh was skipped: its folder /mnt/cache/sh on the primary storage was missing, and creating it failed ($why). Its files stay where they are."
 done
 
 begin "a cache:prefer share whose folder another process makes on its pool as the mover tries goes on, its file moved in"
