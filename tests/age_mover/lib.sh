@@ -6,7 +6,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PLUGIN=$HERE/../../source/ca.mover.tuning/usr/local/emhttp/plugins/ca.mover.tuning
 AM=${AM:-$PLUGIN/age_mover}
 T=${T:-/tmp/age_mover_test} # test_folders.sh runs its plain-user half with its own T
-ROOTS=(/mnt/cache /mnt/user0 /mnt/disk1 /mnt/disk2 /mnt/other /mnt/other2)
+ROOTS=(/mnt/cache /mnt/user0 /mnt/disk1 /mnt/disk2 /mnt/other /mnt/other2 /mnt/none)
 
 # a mount at or under /mnt or /tmp (the test folders, and the sync record's) would put the host's files under the wipe,
 # and one at a stand-in's path or above it the host's own under the stand-in; an unreadable mount table refuses too

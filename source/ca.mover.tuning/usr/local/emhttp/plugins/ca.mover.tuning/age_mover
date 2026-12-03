@@ -1406,6 +1406,14 @@ removeStaleTemp() {
     fi
 }
 
+# warns each run while /mnt/none, a folder in RAM, holds anything: earlier versions moved files there on a rebalance
+warnRamFolder() {
+    [ -d /mnt/none ] && ! mountpoint -q /mnt/none || return 0
+    # an error from find counts as found: only an empty folder stays quiet
+    [ -n "$(find /mnt/none -mindepth 1 -maxdepth 1 -print -quit 2>&1)" ] || return 0
+    mvlogger_t "Mover Tuning found %s, a folder in RAM, not a disk or pool: anything in it is lost at the next reboot. Earlier versions of Mover Tuning moved files of cache:no shares there when rebalancing: move them back to their shares now." "failure" "/mnt/none"
+}
+
 # prints 1 when the list holds modified times, as it does unless the CTIME or ATIME setting in force is on
 listsMtime() { [ "$CTIME" = yes ] || [ "$ATIME" = yes ] || echo 1; }
 
@@ -1455,9 +1463,9 @@ createFilteredFilelist() {
         # decideMoveActions takes each share's Synchronize setting, mark and list time kind from here
         SHARE_SYNC_SETTINGS+="$SYNCHRONIZECACHE|$LASTCACHESYNC|$(listsMtime)|$SHARENAME"$'\n'
 
-        # Determine primary storage
+        # Determine primary storage: a cache:no share's is the array, whatever pool its settings kept
         PRIMARYSTORAGENAME=$(grep "shareCachePool=" "$SHARECFG" | cut -d'=' -f 2 | tr -d '"' | tr -d '\r')
-        if [ -z "$PRIMARYSTORAGENAME" ]; then
+        if [ -z "$PRIMARYSTORAGENAME" ] || [ "$SHAREUSECACHE" = "no" ]; then
             PRIMARYSTORAGENAME="user0"
         fi
         # Check if the storage exists
@@ -2807,8 +2815,9 @@ decideMoveActions() {
                 } else {
                     # a move size left to the planner keeps smaller misplaced files where they are, as find left them out before
                     if (REBALANCESHARES == "yes" && $4 != "skipped" && !held && !small($3, file_size)) {
-                        action = ($4 == "only" || ($4 == "prefer" && remaining_bytes_used[$1] <= $6)) ? "move unattended to primary" : "move unattended to secondary"
-                        if (action == "move unattended to primary" && SYNCHRONIZECACHE == "yes" && $4 != "only" ) {
+                        # a cache:only or cache:no share keeps all its files on its primary
+                        action = ($4 == "only" || $4 == "no" || ($4 == "prefer" && remaining_bytes_used[$1] <= $6)) ? "move unattended to primary" : "move unattended to secondary"
+                        if (action == "move unattended to primary" && SYNCHRONIZECACHE == "yes" && $4 == "prefer") {
                             source = storage_path
                             destination = "/mnt/" $1
                             # the follow-up is a sync, which keeps the file on the primary
@@ -4573,6 +4582,7 @@ start() {
     moverStep "Calculating"
 
     # Proceed with filter and create filtered filelist and action filelist
+    warnRamFolder
     [ ! -e $SOFTSTOPFILE ] && createFilteredFilelist
     [ ! -e $SOFTSTOPFILE ] && [ "$MOVE_IN_USE" != "yes" ] && holdOpenFiles
     [ ! -e $SOFTSTOPFILE ] && holdPartialHardlinks

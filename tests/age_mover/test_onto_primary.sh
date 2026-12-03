@@ -760,6 +760,59 @@ for mode in no yes; do
     fi
 done
 
+# rebalance_no <pool its settings kept> <actions>: the real share loop and planner on cache:no share sh, then the moves
+rebalance_no() {
+    mkdir -p "$T/shares"
+    printf 'shareUseCache="no"\nshareCachePool="%s"\n' "$1" >"$T/shares/sh.cfg"
+    # a cache:no share's folder is on the array: without it the share loop skips the share
+    mkdir -p /mnt/user0/sh
+    : >"$T/held"
+    (
+        # shellcheck disable=SC2034 # read by createFilteredFilelist and decideMoveActions
+        CFGPATH=$T/shares FILTERED_FILELIST=$T/filtered HELD_FILELIST=$T/held overrideFlag=0
+        createFilteredFilelist && decideMoveActions
+    ) >/dev/null 2>&1
+    check "the planner's actions" "$2" "$(awk -F'|' 'NR > 1 { print $11 "|" $12 "|" $13 "|" $15 }' "$MOVER_ACTIONLIST")"
+    run_moves
+    content_is /mnt/user0/sh/f.txt x
+    check "nothing is written to /mnt/none" no "$([ -e /mnt/none ] && echo yes || echo no)"
+}
+for sync in no yes; do
+    start "Rebalance moves a cache:no share's file on a pool to the array (Synchronize $sync)" rebalanceShares yes \
+        synchronizeCache $sync
+    mk cache sh/f.txt
+    rebalance_no "" "move unattended to primary|/mnt/cache|/mnt/user0|sh/f.txt"
+    holds cache sh
+done
+
+start "Rebalance moves a pool file of a cache:no share whose settings kept a pool name to the array, and leaves its array files" \
+    rebalanceShares yes
+mk cache sh/f.txt
+mk disk1 sh/a.txt
+rebalance_no cache "move unattended to primary|/mnt/cache|/mnt/user0|sh/f.txt"
+holds disk1 sh sh/a.txt
+
+none_notice='warning|Mover Tuning found /mnt/none, a folder in RAM, not a disk or pool: anything in it is lost at the next reboot. Earlier versions of Mover Tuning moved files of cache:no shares there when rebalancing: move them back to their shares now.'
+start "a file in /mnt/none gives a notice"
+mkdir -p /mnt/none/sh && printf 'x\n' >/mnt/none/sh/f.txt
+warnRamFolder
+notices "$none_notice"
+log_has "${none_notice#warning|}"
+for c in empty gone mounted; do
+    start "/mnt/none $c gives no notice"
+    case $c in
+    empty) mkdir /mnt/none ;;
+    mounted)
+        mkdir -p /mnt/none/sh && printf 'x\n' >/mnt/none/sh/f.txt
+        # shellcheck disable=SC2016 # the stand-in reads its own $2
+        printf '#!/bin/sh\n[ "$2" = /mnt/none ]\n' >"$T/bin/mountpoint" && chmod +x "$T/bin/mountpoint"
+        ;;
+    esac
+    warnRamFolder
+    notices ""
+    rm -f "$T/bin/mountpoint"
+done
+
 # a cache:prefer share's find walks only the secondary, so the move itself clears the folders it lands in
 start "a move onto the primary removes a temporary copy an earlier run left in its folder, and nothing else"
 mk disk1 sh/p/f.txt sh/p/g.txt sh/q/h.txt
