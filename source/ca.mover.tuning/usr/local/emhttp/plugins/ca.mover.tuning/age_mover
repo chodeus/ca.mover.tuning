@@ -3032,7 +3032,10 @@ not_moved() {
 }
 
 # whether file $2 is a copy of file $1 as rsync --archive leaves one: same size and mtime, and no link, whose own may match
-same_copy() { [ -f "$2" ] && [ ! -L "$2" ] && [ "$(stat -c '%s %Y' "$1" 2>/dev/null)" = "$(stat -c '%s %Y' "$2" 2>/dev/null)" ]; }
+same_copy() { [ -f "$2" ] && [ ! -L "$2" ] && [ "$(sizeTime "$1")" = "$(sizeTime "$2")" ]; }
+
+# file $1's size and time, as same_copy compares them and test mode records them (TEST_THERE)
+sizeTime() { stat -c '%s %Y' -- "$1" 2>/dev/null; }
 
 # the names of the row (SYNCED_FILES_ARR) whose place on the destination holds something else (a file, folder or link), or whose way
 # meets placeHeld but ontoPrimary (installNoReplace checks that), in DIFFERS; GONE counts the names gone from the source
@@ -3047,7 +3050,7 @@ differentTargets() {
             same_copy "$SOURCE/$rel" "$DESTINATION/$rel" || DIFFERS+=("$rel")
         # test mode: a place an earlier row's simulated move filled, with that file's size and time
         elif [ -n "${TEST_THERE[$DESTINATION/$rel]}" ] &&
-            [ "${TEST_THERE[$DESTINATION/$rel]}" != "$(stat -c '%s %Y' -- "$SOURCE/$rel" 2>/dev/null)" ]; then
+            [ "${TEST_THERE[$DESTINATION/$rel]}" != "$(sizeTime "$SOURCE/$rel")" ]; then
             DIFFERS+=("$rel")
         fi
     done
@@ -3087,7 +3090,7 @@ anyThere() {
         rel=${f#"$SOURCE/./"}
         [ ! "$SOURCE/$rel" -ef "$DESTINATION/$rel" ] || return 1
         if same_copy "$SOURCE/$rel" "$DESTINATION/$rel" || { [ "$TESTMODE" = yes ] && [ -n "${TEST_THERE[$DESTINATION/$rel]}" ] &&
-            [ "${TEST_THERE[$DESTINATION/$rel]}" = "$(stat -c '%s %Y' -- "$SOURCE/$rel" 2>/dev/null)" ]; }; then
+            [ "${TEST_THERE[$DESTINATION/$rel]}" = "$(sizeTime "$SOURCE/$rel")" ]; }; then
             there=0
         fi
     done
@@ -4095,7 +4098,7 @@ processTheMoves() {
                         mvlogger "TEST MODE: Would stay on the source, as Unraid's move does not replace $(qp "$DESTINATION/$rel"): $(qp "$SOURCE/$rel")"
                         continue
                     fi
-                    TEST_THERE[$DESTINATION/$rel]=$([ "$FILETYPE" = f ] && stat -c '%s %Y' -- "$SOURCE/$rel" 2>/dev/null || echo "$FILETYPE")
+                    TEST_THERE[$DESTINATION/$rel]=$([ "$FILETYPE" = f ] && sizeTime "$SOURCE/$rel" || echo "$FILETYPE")
                     # synced, but its staged move would leave it on the unattended storage: not moved
                     [ -z "${STAGED_STAYED[$chain_key|$rel]}" ] || arrived=$((arrived - 1))
                     [[ "$ACTION" =~ "move" ]] || continue
