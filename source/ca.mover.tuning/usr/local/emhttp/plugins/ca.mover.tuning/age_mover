@@ -3930,7 +3930,6 @@ processTheMoves() {
             # An open name keeps its source copy alive, so moving it frees nothing: skip it like Unraid's move.
             # filesInUse takes an exclusive lease at this point, or uses fuser when leases are unavailable.
             if [ "$MOVE_IN_USE" != "yes" ] && [[ "$ACTION" =~ "move" && "$FILETYPE" = "f" ]] && [ "$NBFILES" -gt 0 ] && filesInUse "${SYNCED_FILES_ARR[@]//\/.\//\/}"; then
-                # a move from primary left in place was not synced either, so lastCacheSync must wait
                 if [ "$FILE_IN_USE_UNCHECKED" = yes ]; then
                     mvlogger "Could not be checked for use, left for a later run: $SYNCED_FILES"
                     UNCHECKEDFILES=$((UNCHECKEDFILES + NBFILES))
@@ -3938,6 +3937,7 @@ processTheMoves() {
                     mvlogger "In use, left for a later run: $SYNCED_FILES"
                     INUSEFILES=$((INUSEFILES + NBFILES))
                 fi
+                # a move from primary left in place was not synced either, so lastCacheSync must wait
                 [ "$ACTION" = "move from primary" ] && SYNCFAILED=1
                 continue
             fi
