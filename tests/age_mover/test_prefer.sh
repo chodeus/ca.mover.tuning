@@ -95,6 +95,12 @@ holds disk1 sh sh/f.txt
 plan_log_has 'TEST MODE: Would create "/mnt/cache/sh" for the files that come to it'
 plan_log_lacks 'Error calculating size'
 
+begin "in test mode, a cache:prefer share whose pool holds its folder says nothing of making one" testmode yes
+mk disk1 sh/f.txt
+mkdir -p /mnt/cache/sh
+planned "$prefer" "move from secondary|/mnt/disk1|/mnt/cache|sh/f.txt"
+plan_log_lacks 'Would create'
+
 # chown: the stand-in fails on the new folder
 for fail in zfs unmounted unlisted mkdir chown; do
     begin "a cache:prefer share whose folder cannot be made on its pool ($fail) is skipped with a warning, its file left on the array"
@@ -136,16 +142,44 @@ for fail in zfs unmounted unlisted mkdir chown; do
     notices "warning|Share sh was skipped: its folder /mnt/cache/sh on the primary storage was missing, and creating it failed ($why). Its files stay where they are."
 done
 
-begin "a cache:prefer share whose folder another process makes on its pool as the mover tries goes on, its file moved in"
-mk disk1 sh/f.txt
-# shellcheck disable=SC2016 # the stand-in expands its own $* and $@
-printf '#!/bin/bash\n[ "$*" != "-- /mnt/cache/sh" ] || { %q "$@"; echo "mkdir: cannot create directory %s: File exists" >&2; exit 1; }\nexec %q "$@"\n' \
-    "$(PATH=${PATH#"$T/bin:"} command -v mkdir)" "'/mnt/cache/sh'" "$(PATH=${PATH#"$T/bin:"} command -v mkdir)" >"$T/bin/mkdir"
-chmod 755 "$T/bin/mkdir" && hash -r
-planned "$prefer" "move from secondary|/mnt/disk1|/mnt/cache|sh/f.txt"
-rm -f "$T/bin/mkdir" && hash -r
-content_is /mnt/cache/sh/f.txt x
-notices ""
+for fs in xfs zfs; do
+    begin "a cache:prefer share whose folder another process makes on its $fs pool as the mover tries goes on, and its file moves in"
+    mk disk1 sh/f.txt
+    if [ $fs = zfs ]; then
+        printf '/mnt/cache\n' >"$T/zfs"
+        printf 'mkdir /mnt/cache/sh && printf "/mnt/cache/sh\\tcache/sh\\n" >>%q\n' "$T/zfs" >"$T/zfs.on_create"
+        echo create >"$T/zfs.fail" && echo 'dataset already exists' >"$T/zfs.reason"
+    else
+        # shellcheck disable=SC2016 # the stand-in expands its own $* and $@
+        printf '#!/bin/bash\n[ "$*" != "-- /mnt/cache/sh" ] || { %q "$@"; echo "mkdir: cannot create directory %s: File exists" >&2; exit 1; }\nexec %q "$@"\n' \
+            "$(PATH=${PATH#"$T/bin:"} command -v mkdir)" "'/mnt/cache/sh'" "$(PATH=${PATH#"$T/bin:"} command -v mkdir)" >"$T/bin/mkdir"
+        chmod 755 "$T/bin/mkdir" && hash -r
+    fi
+    planned "$prefer" "move from secondary|/mnt/disk1|/mnt/cache|sh/f.txt"
+    rm -f "$T/bin/mkdir" && hash -r
+    content_is /mnt/cache/sh/f.txt x
+    plan_log_lacks 'Created'
+    notices ""
+done
+
+for name in "Movies 4K" "Movies_4K-x.y"; do
+    made="a plain folder"
+    [ "$name" = "Movies 4K" ] || made="a dataset"
+    begin "a share named \"$name\" gets $made on a ZFS pool, with its array folder's owner and mode"
+    printf '/mnt/cache\n' >"$T/zfs"
+    mkdir -p "/mnt/disk1/$name" && chown 99:100 "/mnt/disk1/$name" && chmod 777 "/mnt/disk1/$name"
+    # first the folder itself, as a cache:only share's call; with no move after, the owner and mode are makeShareFolder's
+    PRIMARYSTORAGENAME=cache SHARENAME=$name makeShareFolder "/mnt/cache/$name" "/mnt/cache/$name" "/mnt/disk1/$name" >/dev/null 2>"$T/err"
+    check "makeShareFolder wrote nothing on stderr" "" "$(cat "$T/err")"
+    check "the folder's owner and mode" "99:100 777" "$(stat -c '%u:%g %a' "/mnt/cache/$name" 2>&1)"
+    if [ "$made" = "a dataset" ]; then
+        check "zfs create's calls" "zfs create cache/$name" "$(grep '^zfs create' "$T/zfs.calls" 2>&1)"
+    else
+        check "zfs create's calls" "" "$(grep '^zfs create' "$T/zfs.calls" 2>/dev/null)"
+    fi
+    log_has "Created \"/mnt/cache/$name\""
+    notices ""
+done
 
 for mode in no yes; do
     begin "Unraid's move tool $([ $mode = yes ] && echo 'would remove, in test mode,' || echo removes) the array copy of a file already on the pool" \

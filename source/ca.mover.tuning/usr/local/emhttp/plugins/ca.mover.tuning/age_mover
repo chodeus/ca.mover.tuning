@@ -1416,8 +1416,8 @@ warnRamFolder() {
 # prints 1 when the list holds modified times, as it does unless the CTIME or ATIME setting in force is on
 listsMtime() { [ "$CTIME" = yes ] || [ "$ATIME" = yes ] || echo 1; }
 
-# makes share folder $1 on the primary for the moves onto it, a ZFS dataset on a ZFS pool as Unraid makes a share, with
-# the owner and mode of the first of folders $2... that is there; skips the share with a warning when it cannot
+# makes share folder $1 on the primary for the moves onto it, on a ZFS pool a dataset when its name allows one, with the
+# owner and mode of the first of folders $2... that is there; skips the share with a warning when it cannot
 makeShareFolder() {
     local folder=$1 from="" f ds="" out why=""
     shift
@@ -1426,8 +1426,9 @@ makeShareFolder() {
         mvlogger "TEST MODE: Would create $(qp "$folder") for the files that come to it"
         return 0
     fi
-    if ! is_zfs_pool "$PRIMARYSTORAGENAME"; then
-        out=$(mkdir -- "$folder" 2>&1) || [ -d "$folder" ] || why=${out:-mkdir failed}
+    # a name with a character Unraid's share page calls restricted on ZFS, as an older share's can have, gets a plain folder
+    if ! is_zfs_pool "$PRIMARYSTORAGENAME" || ! [[ $SHARENAME =~ ^[A-Za-z0-9._-]+$ ]]; then
+        out=$(mkdir -- "$folder" 2>&1) || why=${out:-mkdir failed}
     elif ! ds=$(zfs_dataset_at "/mnt/$PRIMARYSTORAGENAME"); then
         why="no ZFS dataset is mounted at /mnt/$PRIMARYSTORAGENAME"
     elif ! out=$(zfs create "$ds/$SHARENAME" 2>&1); then
@@ -1435,6 +1436,8 @@ makeShareFolder() {
     elif [ ! -d "$folder" ]; then
         why="ZFS dataset [$ds/$SHARENAME] is not mounted there"
     fi
+    # another process, such as a write through /mnt/user, made it meanwhile: the share goes on
+    [ -n "$why" ] && [ -d "$folder" ] && return 0
     if [ -z "$why" ] && ! out=$({ chown --reference="$from" -- "$folder" && chmod --reference="$from" -- "$folder"; } 2>&1); then
         why=${out:-chown or chmod failed}
     fi
