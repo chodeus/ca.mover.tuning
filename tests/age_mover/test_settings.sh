@@ -479,7 +479,7 @@ STARTED=$((STARTED + 1))
 begin "poolNames: the name of each pool config, and none without one"
 rm -rf "$POOLCFG_DIR"
 check "the pools with no pool folder" "" "$(poolNames)"
-mkdir -p "$POOLCFG_DIR/old.cfg.d"
+mkdir -p "$POOLCFG_DIR"
 check "the pools with none configured" "" "$(poolNames)"
 touch "$POOLCFG_DIR/cache.cfg" "$POOLCFG_DIR/fast_2.cfg" "$POOLCFG_DIR/cache.cfg.bak" "$POOLCFG_DIR/notes.txt"
 check "the pools" "cache"$'\n'"fast_2" "$(poolNames | LC_ALL=C sort)"

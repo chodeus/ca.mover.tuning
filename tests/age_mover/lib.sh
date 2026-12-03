@@ -97,10 +97,12 @@ case "$*" in
     ;;
 # a pool 10% used of 1 TB
 "list -Hpo available,used "*) printf '900000000000\t100000000000\n' ;;
-# create makes the dataset's folder under its parent's mountpoint, and lists it
+# create makes the dataset's folder under its parent's mountpoint, and lists it; with $T/zfs.unmounted, as under a parent
+# whose canmount is off, neither
 "create "*)
     p=$(awk -F'\t' -v n="${n%/*}" '(NF > 1 ? $2 : substr($1, 6)) == n { print $1; exit }' "$d/zfs" 2>/dev/null)
     [ -n "$p" ] || { echo "cannot create '$n': parent does not exist" >&2; exit 1; }
+    [ ! -e "$d/zfs.unmounted" ] || exit 0
     mkdir -- "$p/${n##*/}" && printf '%s\t%s\n' "$p/${n##*/}" "$n" >>"$d/zfs"
     ;;
 # unmount unlists the dataset and hides its files, keeping its folder; mount lists it and brings them back, hiding,
@@ -210,7 +212,8 @@ notices() { check "notices" "$1" "$(cat "$NOTIFY_LOG" 2>/dev/null)"; }
 awk '/^[A-Za-z_][A-Za-z0-9_]*\(\) \{/,/^\}/' "$AM" >"$T/funcs.sh"
 . "$PLUGIN/cfg.sh"
 . "$T/funcs.sh"
-grep -E '^[A-Z_]+=(-?[0-9]+|"")$' "$AM" >"$T/globals.sh"
+# -g: fresh sources them inside a function
+{ grep -E '^[A-Z_]+=(-?[0-9]+|"")$' "$AM"; sed -En 's/^declare -A ([A-Z_]+=\(\))$/declare -gA \1/p' "$AM"; } >"$T/globals.sh"
 if ! declare -F processTheMoves getMoverSettings >/dev/null; then
     echo "lib.sh: processTheMoves or getMoverSettings did not load from $AM" >&2
     exit 2
@@ -344,7 +347,7 @@ run_moves() {
     (
         cd "$T/cwd" || exit
         processTheMoves
-        while IFS='=' read -r v _; do printf '%s=%q\n' "$v" "${!v}"; done <"$T/globals.sh" >"$T/counters"
+        while IFS='=' read -r v _; do [[ $v == declare* ]] || printf '%s=%q\n' "$v" "${!v}"; done <"$T/globals.sh" >"$T/counters"
     ) >"$T/out" 2>"$T/err"
     check "the rows were built and processTheMoves returned with $([ -n "${1:-}" ] && echo the expected text || echo nothing) on stderr" "${1:-}" \
         "$(cat "$T/row_error" "$T/err" 2>/dev/null; [ -f "$T/counters" ] || echo "processTheMoves did not return")"

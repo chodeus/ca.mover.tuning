@@ -43,6 +43,7 @@ mk other sh/f.txt
 planned "$prefer"'\nshareCachePool2="fast"' "move unattended to primary|/mnt/other|/mnt/cache|sh/f.txt"
 content_is /mnt/cache/sh/f.txt x
 holds other sh
+plan_log_lacks 'Created'
 
 # with no folder to walk, find would list the folder it runs in
 for second in array pool; do
@@ -87,20 +88,56 @@ holds disk1 sh sh/f.txt
 plan_log_has 'TEST MODE: Would create "/mnt/cache/sh" for the files that come to it'
 plan_log_lacks 'Error calculating size'
 
-for fail in zfs mkdir; do
-    begin "a cache:prefer share whose folder cannot be made on its pool ($fail fails) is skipped with a warning, its file left on the array"
+# chown: the stand-in fails on the new folder
+for fail in zfs unmounted unlisted mkdir chown; do
+    begin "a cache:prefer share whose folder cannot be made on its pool ($fail) is skipped with a warning, its file left on the array"
     mk disk1 sh/f.txt
-    if [ $fail = zfs ]; then
-        printf '/mnt/cache\n' >"$T/zfs" && echo create >"$T/zfs.fail" && echo 'permission denied' >"$T/zfs.reason"
+    printf '/mnt/cache\n' >"$T/zfs"
+    case $fail in
+    zfs)
+        echo create >"$T/zfs.fail" && echo 'permission denied' >"$T/zfs.reason"
         why="zfs: permission denied"
-    else
+        ;;
+    unmounted)
+        : >"$T/zfs.unmounted"
+        why="ZFS dataset [cache/sh] is not mounted there"
+        ;;
+    # the pool's type was read before it left: as when it is stopped while the mover runs
+    unlisted)
+        : >"$T/zfs"
+        POOL_FSTYPE_CACHE[cache]=zfs
+        why="no ZFS dataset is mounted at /mnt/cache"
+        ;;
+    mkdir)
+        : >"$T/zfs"
         : >/mnt/cache/sh
         why="mkdir: cannot create directory '/mnt/cache/sh': File exists"
-    fi
+        ;;
+    chown)
+        : >"$T/zfs"
+        # shellcheck disable=SC2016 # the stand-in expands its own $* and $@
+        printf '#!/bin/bash\ncase "$*" in *" -- /mnt/cache/sh") echo "chown: changing ownership of %s: Operation not permitted" >&2; exit 1 ;; esac\nexec %q "$@"\n' \
+            "'/mnt/cache/sh'" "$(PATH=${PATH#"$T/bin:"} command -v chown)" >"$T/bin/chown" && chmod 755 "$T/bin/chown" && hash -r
+        why="chown: changing ownership of '/mnt/cache/sh': Operation not permitted"
+        ;;
+    esac
     planned "$prefer" ""
+    rm -f "$T/bin/chown" && hash -r
+    unset 'POOL_FSTYPE_CACHE[cache]'
     holds disk1 sh sh/f.txt
     notices "warning|Share sh was skipped: its folder /mnt/cache/sh on the primary storage is missing and could not be created ($why). Its files stay where they are."
 done
+
+begin "a cache:prefer share whose folder another process makes on its pool as the mover tries goes on, its file moved in"
+mk disk1 sh/f.txt
+# shellcheck disable=SC2016 # the stand-in expands its own $* and $@
+printf '#!/bin/bash\n[ "$*" != "-- /mnt/cache/sh" ] || { %q "$@"; echo "mkdir: cannot create directory %s: File exists" >&2; exit 1; }\nexec %q "$@"\n' \
+    "$(PATH=${PATH#"$T/bin:"} command -v mkdir)" "'/mnt/cache/sh'" "$(PATH=${PATH#"$T/bin:"} command -v mkdir)" >"$T/bin/mkdir"
+chmod 755 "$T/bin/mkdir" && hash -r
+planned "$prefer" "move from secondary|/mnt/disk1|/mnt/cache|sh/f.txt"
+rm -f "$T/bin/mkdir" && hash -r
+content_is /mnt/cache/sh/f.txt x
+notices ""
 
 for mode in no yes; do
     begin "Unraid's move tool $([ $mode = yes ] && echo 'would remove, in test mode,' || echo removes) the array copy of a file already on the pool" \

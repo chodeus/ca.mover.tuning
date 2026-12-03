@@ -1435,8 +1435,7 @@ makeShareFolder() {
     elif [ ! -d "$folder" ]; then
         why="ZFS dataset [$ds/$SHARENAME] is not mounted there"
     fi
-    if [ -z "$why" ] && [ -n "$from" ] &&
-        ! out=$({ chown --reference="$from" -- "$folder" && chmod --reference="$from" -- "$folder"; } 2>&1); then
+    if [ -z "$why" ] && ! out=$({ chown --reference="$from" -- "$folder" && chmod --reference="$from" -- "$folder"; } 2>&1); then
         why=${out:-chown or chmod failed}
     fi
     if [ -n "$why" ]; then
@@ -1556,7 +1555,7 @@ createFilteredFilelist() {
 
         # with no folder on its primary, a share still walks its files on unattended storage, and a cache:prefer share
         # those on its secondary; makeShareFolder makes the folder for a move onto the primary
-        if [ ! -d "$SHAREPATH" ] && [ "$SHAREUSECACHE" != prefer ] && ! [[ "$REBALANCESHARES" = yes && -n "$UNATTENDEDSTORAGE" ]]; then
+        if [ ! -d "$SHAREPATH" ] && [ "$SHAREUSECACHE" != prefer ] && [ -z "$UNATTENDEDSTORAGE" ]; then
             # Check if share mount point is ZFS
             if is_zfs_pool "$PRIMARYSTORAGENAME"; then
                 # Do not process this pool if path does not exist
@@ -1612,7 +1611,7 @@ createFilteredFilelist() {
                         # Count the number of files in the secondary storage directory
                         tmp=$(find "$SECONDARY_SHAREPATH" -type f | wc -l)
                         COUNT_SECONDARY_FILES=$((COUNT_SECONDARY_FILES + tmp))
-                    elif [ "$REBALANCESHARES" != yes ] || [ -z "$UNATTENDEDSTORAGE" ]; then
+                    elif [ -z "$UNATTENDEDSTORAGE" ]; then
                         # Do not process this pool if path does not exist
                         mvlogger "Nothing to bring back: this cache:prefer share has no files on secondary storage ($(qp "$SECONDARY_SHAREPATH") does not exist)."
                         mvlogger "=> Skipping"
@@ -1632,7 +1631,7 @@ createFilteredFilelist() {
                         fi
                     done
                     # Check if no paths were found
-                    if [[ -z "$PREFER_SHAREPATH" ]] && { [ "$REBALANCESHARES" != yes ] || [ -z "$UNATTENDEDSTORAGE" ]; }; then
+                    if [[ -z "$PREFER_SHAREPATH" && -z "$UNATTENDEDSTORAGE" ]]; then
                         # Do not process this pool if path does not exist
                         mvlogger "Nothing to bring back: this cache:prefer share has no files on the array (no \"$SHARENAME\" folder on any array disk)."
                         mvlogger "=> Skipping"

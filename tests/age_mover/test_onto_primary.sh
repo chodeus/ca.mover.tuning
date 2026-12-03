@@ -750,6 +750,12 @@ content_is /mnt/cache/sh/f.txt x
 holds disk1 sh
 plan_log_has 'Created "/mnt/cache/sh" for the files that come to it'
 
+start "a cache:only share with no folder on its pool nor on other storage is skipped, with Rebalance on" rebalanceShares yes
+planned 'shareUseCache="only"\nshareCachePool="cache"' ""
+holds cache
+plan_log_has '"/mnt/cache/sh" does not exist. Is the share still used?'
+notices ""
+
 start "Rebalance moves a cache:yes share's file on another pool to the array, its own pool holding no folder of the share, and makes none there" \
     rebalanceShares yes
 mk other sh/f.txt
