@@ -1,7 +1,7 @@
 #!/bin/bash
 # shellcheck disable=SC2034 # the settings set here are read by age_mover's functions, sourced from funcs.sh
 # Sourced by test_*.sh: each age_mover case runs the real processTheMoves with real rsync and the shipped default.cfg read by the real
-# getMoverSettings; Unraid's move, notify, findmnt, zfs, mount, umount and rmdir are stand-ins. It deletes the folders in ROOTS.
+# getMoverSettings; Unraid's move, notify, findmnt, mountpoint, zfs, mount, umount and rmdir are stand-ins. It deletes the folders in ROOTS.
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 PLUGIN=$HERE/../../source/ca.mover.tuning/usr/local/emhttp/plugins/ca.mover.tuning
 AM=${AM:-$PLUGIN/age_mover}
@@ -190,7 +190,12 @@ if [ -n "$(cat "${0%/bin/rmdir}/zfs" "${0%/bin/rmdir}/zfs.private" 2>/dev/null |
 fi
 exec /bin/rmdir "$@"
 EOF
-chmod 755 "$T/bin/findmnt" "$T/bin/zfs" "$T/bin/mount" "$T/bin/umount" "$T/bin/rmdir"
+# a path in $T/mounts is mounted: begin lists the pools'
+cat >"$T/bin/mountpoint" <<'EOF'
+#!/bin/bash
+grep -qxF -- "${*: -1}" "${0%/bin/mountpoint}/mounts"
+EOF
+chmod 755 "$T/bin/findmnt" "$T/bin/mountpoint" "$T/bin/zfs" "$T/bin/mount" "$T/bin/umount" "$T/bin/rmdir"
 PATH=$T/bin:$PATH
 export NOTIFY_LOG=$T/notify
 
@@ -259,6 +264,7 @@ begin() {
         "$SYNC_RECORD_UNTRUSTED"
     # as on Unraid, the flash drive is there; the copy's folder in it is not
     mkdir -p /mnt/cache /mnt/user0 "$T/boot"
+    printf '%s\n' /mnt/cache /mnt/other /mnt/other2 >"$T/mounts"
     fresh "$@"
 }
 

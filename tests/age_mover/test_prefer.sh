@@ -102,7 +102,7 @@ planned "$prefer" "move from secondary|/mnt/disk1|/mnt/cache|sh/f.txt"
 plan_log_lacks 'Would create'
 
 # chown: the stand-in fails on the new folder
-for fail in zfs unmounted unlisted mkdir chown; do
+for fail in zfs unmounted unlisted mkdir chown pool-unmounted; do
     begin "a cache:prefer share whose folder cannot be made on its pool ($fail) is skipped with a warning, its file left on the array"
     mk disk1 sh/f.txt
     printf '/mnt/cache\n' >"$T/zfs"
@@ -115,7 +115,7 @@ for fail in zfs unmounted unlisted mkdir chown; do
         : >"$T/zfs.unmounted"
         why="ZFS dataset [cache/sh] is not mounted there"
         ;;
-    # the pool's type was read before it left: as when it is stopped while the mover runs
+    # the pool is mounted and read as ZFS, but findmnt finds no dataset mounted at it
     unlisted)
         : >"$T/zfs"
         # shellcheck disable=SC2034 # read by is_zfs_pool
@@ -133,6 +133,10 @@ for fail in zfs unmounted unlisted mkdir chown; do
         printf '#!/bin/bash\ncase "$*" in *" -- /mnt/cache/sh") echo "chown: changing ownership of %s: Operation not permitted" >&2; exit 1 ;; esac\nexec %q "$@"\n' \
             "'/mnt/cache/sh'" "$(PATH=${PATH#"$T/bin:"} command -v chown)" >"$T/bin/chown" && chmod 755 "$T/bin/chown" && hash -r
         why="chown: changing ownership of '/mnt/cache/sh': Operation not permitted"
+        ;;
+    pool-unmounted)
+        : >"$T/mounts"
+        why="/mnt/cache is not mounted"
         ;;
     esac
     planned "$prefer" ""

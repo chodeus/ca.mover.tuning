@@ -789,13 +789,11 @@ for c in empty gone mounted; do
     empty) mkdir /mnt/none ;;
     mounted)
         mkdir -p /mnt/none/sh && printf 'x\n' >/mnt/none/sh/f.txt
-        # shellcheck disable=SC2016 # the stand-in reads its own $2
-        printf '#!/bin/sh\n[ "$2" = /mnt/none ]\n' >"$T/bin/mountpoint" && chmod +x "$T/bin/mountpoint"
+        echo /mnt/none >>"$T/mounts"
         ;;
     esac
     warnRamFolder
     notices ""
-    rm -f "$T/bin/mountpoint"
 done
 
 # a cache:prefer share's find walks only the secondary, so the move itself clears the folders it lands in

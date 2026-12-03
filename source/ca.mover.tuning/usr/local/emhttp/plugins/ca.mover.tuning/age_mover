@@ -1416,18 +1416,20 @@ warnRamFolder() {
 # prints 1 when the list holds modified times, as it does unless the CTIME or ATIME setting in force is on
 listsMtime() { [ "$CTIME" = yes ] || [ "$ATIME" = yes ] || echo 1; }
 
-# makes share folder $1 on the primary for the moves onto it, on a ZFS pool a dataset when its name allows one, with the
-# owner and mode of the first of folders $2... that is there; skips the share with a warning when it cannot
+# makes share folder $1 on the primary for moves onto it, a dataset on a ZFS pool when its name allows, with the owner
+# and mode of the first of folders $2... that is there; keeps one another process made first; else warns and returns 1
 makeShareFolder() {
     local folder=$1 from="" f ds="" out why=""
     shift
     for f; do [ -d "$f" ] && from=$f && break; done
-    if [ "$TESTMODE" = yes ]; then
+    # a pool not mounted leaves its mount folder in RAM
+    if ! mountpoint -q "/mnt/$PRIMARYSTORAGENAME"; then
+        why="/mnt/$PRIMARYSTORAGENAME is not mounted"
+    elif [ "$TESTMODE" = yes ]; then
         mvlogger "TEST MODE: Would create $(qp "$folder") for the files that come to it"
         return 0
-    fi
     # a name with a character Unraid's share page calls restricted on ZFS, as an older share's can have, gets a plain folder
-    if ! is_zfs_pool "$PRIMARYSTORAGENAME" || ! [[ $SHARENAME =~ ^[A-Za-z0-9._-]+$ ]]; then
+    elif ! is_zfs_pool "$PRIMARYSTORAGENAME" || ! [[ $SHARENAME =~ ^[A-Za-z0-9._-]+$ ]]; then
         out=$(mkdir -- "$folder" 2>&1) || why=${out:-mkdir failed}
     elif ! ds=$(zfs_dataset_at "/mnt/$PRIMARYSTORAGENAME"); then
         why="no ZFS dataset is mounted at /mnt/$PRIMARYSTORAGENAME"
@@ -1436,7 +1438,7 @@ makeShareFolder() {
     elif [ ! -d "$folder" ]; then
         why="ZFS dataset [$ds/$SHARENAME] is not mounted there"
     fi
-    # another process, such as a write through /mnt/user, made it meanwhile: the share goes on
+    # made meanwhile by another process, such as a write through /mnt/user
     [ -n "$why" ] && [ -d "$folder" ] && return 0
     if [ -z "$why" ] && ! out=$({ chown --reference="$from" -- "$folder" && chmod --reference="$from" -- "$folder"; } 2>&1); then
         why=${out:-chown or chmod failed}
@@ -1556,8 +1558,8 @@ createFilteredFilelist() {
         SHAREPATH="/mnt/$PRIMARYSTORAGENAME/$SHARENAME"
         PRIMARY_SHAREPATH="$SHAREPATH"
 
-        # with no folder on its primary, a share still walks its files on unattended storage, and a cache:prefer share
-        # those on its secondary; makeShareFolder makes the folder for a move onto the primary
+        # with no folder on its primary, a share still walks its files Rebalance finds on unattended storage, and a cache:prefer
+        # share those on its secondary; a cache:prefer or cache:only share then gets its pool folder from makeShareFolder
         if [ ! -d "$SHAREPATH" ] && [ "$SHAREUSECACHE" != prefer ] && [ -z "$UNATTENDEDSTORAGE" ]; then
             # Check if share mount point is ZFS
             if is_zfs_pool "$PRIMARYSTORAGENAME"; then
@@ -1829,7 +1831,7 @@ createFilteredFilelist() {
             FINDSTR="$FINDSTR -not -path '*/\.*'"
             # pipefail: a part-way find still hands du a valid list
             HIDDENFILES_RESERVED_SPACE=0
-            # none yet when the primary has no folder of the share: test mode, or a cache:yes share Rebalance walks
+            # none yet in test mode, or for a cache:yes or cache:no share whose files Rebalance finds only on other storage
             if [ -d "$PRIMARY_SHAREPATH" ] && ! HIDDENFILES_RESERVED_SPACE=$(set -o pipefail; find "$PRIMARY_SHAREPATH" -type f -name '.*' -print0 | du_total_bytes --files0-from=-); then
                 mvlogger "Error calculating size for hidden files in ${PRIMARY_SHAREPATH}"
                 HIDDENFILES_RESERVED_SPACE=0
