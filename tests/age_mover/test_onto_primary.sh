@@ -743,6 +743,21 @@ planned 'shareUseCache="only"\nshareCachePool="cache"' "move unattended to prima
 content_is /mnt/cache/sh/f.txt x
 holds disk1 sh
 
+start "Rebalance moves a cache:only share's file on an array disk to its pool, making the share's folder there" rebalanceShares yes
+mk disk1 sh/f.txt
+planned 'shareUseCache="only"\nshareCachePool="cache"' "move unattended to primary|/mnt/disk1|/mnt/cache|sh/f.txt"
+content_is /mnt/cache/sh/f.txt x
+holds disk1 sh
+plan_log_has 'Created "/mnt/cache/sh" for the files that come to it'
+
+start "Rebalance moves a cache:yes share's file on another pool to the array, its own pool holding no folder of the share, and makes none there" \
+    rebalanceShares yes
+mk other sh/f.txt
+planned 'shareUseCache="yes"\nshareCachePool="cache"' "move unattended to secondary|/mnt/other|/mnt/user0|sh/f.txt"
+content_is /mnt/user0/sh/f.txt x
+holds other sh
+holds cache
+
 start "Rebalance moves a cache:no share's file to an array that refuses links" rebalanceShares yes
 mk cache sh/f.txt
 # an ln that refuses every name on the array

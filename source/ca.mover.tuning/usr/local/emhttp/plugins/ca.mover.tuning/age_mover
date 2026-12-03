@@ -70,8 +70,6 @@ PRUNE_SHARES=""
 # a share with more stale copies than PRUNE_MAX, or than PRUNE_FLOOR and a tenth of its recorded ones, removes none
 PRUNE_MAX=100
 PRUNE_FLOOR=10
-# the pools Unraid configures, one <name>.cfg each
-POOLCFG_DIR="/boot/config/pools"
 # set once syncRecordPruneUnsave cannot remove the record's copy on the flash drive: the prune changes nothing more
 PRUNE_STUCK=""
 # a run's log names at most this many files left for a different file in their place, and as many stale copies kept
@@ -127,6 +125,7 @@ TOOLERRORFOLDERS=0
 VANISHEDFILES=0
 VANISHEDFOLDERS=0
 INUSEFILES=0
+UNCHECKEDFILES=0
 SYNCCONFLICTFILES=0
 PRIMARYCONFLICTFILES=0
 STALEREMOVED=0
@@ -1417,6 +1416,37 @@ warnRamFolder() {
 # prints 1 when the list holds modified times, as it does unless the CTIME or ATIME setting in force is on
 listsMtime() { [ "$CTIME" = yes ] || [ "$ATIME" = yes ] || echo 1; }
 
+# makes share folder $1 on the primary for the moves onto it, a ZFS dataset on a ZFS pool as Unraid makes a share, with
+# the owner and mode of the first of folders $2... that is there; skips the share with a warning when it cannot
+makeShareFolder() {
+    local folder=$1 from="" f ds="" out why=""
+    shift
+    for f; do [ -d "$f" ] && from=$f && break; done
+    if [ "$TESTMODE" = yes ]; then
+        mvlogger "TEST MODE: Would create $(qp "$folder") for the files that come to it"
+        return 0
+    fi
+    if ! is_zfs_pool "$PRIMARYSTORAGENAME"; then
+        out=$(mkdir -- "$folder" 2>&1) || [ -d "$folder" ] || why=${out:-mkdir failed}
+    elif ! ds=$(zfs_dataset_at "/mnt/$PRIMARYSTORAGENAME") || [ -z "$ds" ]; then
+        why="no ZFS dataset is mounted at /mnt/$PRIMARYSTORAGENAME"
+    elif ! out=$(zfs create "$ds/$SHARENAME" 2>&1); then
+        why="zfs: $(zfs_reason "$out")"
+    elif [ ! -d "$folder" ]; then
+        why="ZFS dataset [$ds/$SHARENAME] is not mounted there"
+    fi
+    if [ -z "$why" ] && [ -n "$from" ] &&
+        ! out=$({ chown --reference="$from" -- "$folder" && chmod --reference="$from" -- "$folder"; } 2>&1); then
+        why=${out:-chown or chmod failed}
+    fi
+    if [ -n "$why" ]; then
+        mvlogger_t "Share %s was skipped: its folder %s on the primary storage is missing and could not be created (%s). Its files stay where they are." \
+            "warning" "$SHARENAME" "$folder" "$why"
+        return 1
+    fi
+    mvlogger "Created $(qp "$folder")${ds:+ as ZFS dataset [$ds/$SHARENAME]} for the files that come to it"
+}
+
 createFilteredFilelist() {
     mvlogger "$(titleLine 'FILTERING FILES' '*')"
     STALE_TEMPS=$FILTERED_FILELIST.stale
@@ -1506,8 +1536,8 @@ createFilteredFilelist() {
         UNATTENDEDSTORAGE=""
         if [ "$REBALANCESHARES" = "yes" ]; then
             local store
-            local -a stores=("$POOLCFG_DIR"/*.cfg)
-            stores=("${stores[@]##*/}") && stores=("${stores[@]%.cfg}")
+            local -a stores
+            mapfile -t stores < <(poolNames)
             [ "$PRIMARYSTORAGENAME" = "user0" ] || [ "$SECONDARYSTORAGENAME" = "user0" ] ||
                 stores+=(disk{0..9} disk{1..9}{0..9})
             for store in "${stores[@]}"; do
@@ -1522,9 +1552,11 @@ createFilteredFilelist() {
 
         # Determine sharepath
         SHAREPATH="/mnt/$PRIMARYSTORAGENAME/$SHARENAME"
+        PRIMARY_SHAREPATH="$SHAREPATH"
 
-        # a rebalance moves a cache:no share's files on pools to the array, which need not hold its folder yet
-        if [ ! -d "$SHAREPATH" ] && ! [[ "$SHAREUSECACHE" = no && "$REBALANCESHARES" = yes && -n "$UNATTENDEDSTORAGE" ]]; then
+        # with no folder on its primary, a share still walks its files on unattended storage, and a cache:prefer share
+        # those on its secondary; makeShareFolder makes the folder for a move onto the primary
+        if [ ! -d "$SHAREPATH" ] && [ "$SHAREUSECACHE" != prefer ] && ! [[ "$REBALANCESHARES" = yes && -n "$UNATTENDEDSTORAGE" ]]; then
             # Check if share mount point is ZFS
             if is_zfs_pool "$PRIMARYSTORAGENAME"; then
                 # Do not process this pool if path does not exist
@@ -1539,7 +1571,8 @@ createFilteredFilelist() {
             fi
             continue # Move to the next iteration of the loop
         fi
-        [ "$SHAREUSECACHE" = yes ] && [ "$SYNCHRONIZECACHE" = yes ] &&
+        # not without its folder: every file its record holds would look gone from the primary
+        [ "$SHAREUSECACHE" = yes ] && [ "$SYNCHRONIZECACHE" = yes ] && [ -d "$SHAREPATH" ] &&
             PRUNE_SHARES+="$PRIMARYSTORAGENAME|$SECONDARYSTORAGENAME|$SHARENAME"$'\n'
 
         # Alterate SHAREPATH when RebalanceShare=true
@@ -1565,7 +1598,6 @@ createFilteredFilelist() {
             COUNT_SECONDARY_FILES=0
             PREFER_SHAREPATH=""
             SKIPLIST_ROOTS=()
-            PRIMARY_SHAREPATH="$SHAREPATH"
 
             if [[ -n "$SECONDARYSTORAGENAME" ]]; then
                 # Set the share path from the secondary storage share
@@ -1580,7 +1612,7 @@ createFilteredFilelist() {
                         # Count the number of files in the secondary storage directory
                         tmp=$(find "$SECONDARY_SHAREPATH" -type f | wc -l)
                         COUNT_SECONDARY_FILES=$((COUNT_SECONDARY_FILES + tmp))
-                    else
+                    elif [ "$REBALANCESHARES" != yes ] || [ -z "$UNATTENDEDSTORAGE" ]; then
                         # Do not process this pool if path does not exist
                         mvlogger "Nothing to bring back: this cache:prefer share has no files on secondary storage ($(qp "$SECONDARY_SHAREPATH") does not exist)."
                         mvlogger "=> Skipping"
@@ -1600,7 +1632,7 @@ createFilteredFilelist() {
                         fi
                     done
                     # Check if no paths were found
-                    if [[ -z "$PREFER_SHAREPATH" ]]; then
+                    if [[ -z "$PREFER_SHAREPATH" ]] && { [ "$REBALANCESHARES" != yes ] || [ -z "$UNATTENDEDSTORAGE" ]; }; then
                         # Do not process this pool if path does not exist
                         mvlogger "Nothing to bring back: this cache:prefer share has no files on the array (no \"$SHARENAME\" folder on any array disk)."
                         mvlogger "=> Skipping"
@@ -1612,11 +1644,11 @@ createFilteredFilelist() {
 
         SKIPLIST_ROOTS+=("${UNATTENDED_ROOTS[@]}")
 
-        if [[ "$SHAREUSECACHE" == "prefer" ]]; then
-            mvlogger "Share Information: Name: $SHARENAME - Path: $PRIMARY_SHAREPATH"
-        else
-            mvlogger "Share Information: Name: $SHARENAME - Path: $SHAREPATH"
+        if [ ! -d "$PRIMARY_SHAREPATH" ] && { [ "$SHAREUSECACHE" = prefer ] || [ "$SHAREUSECACHE" = only ]; }; then
+            makeShareFolder "$PRIMARY_SHAREPATH" "${SKIPLIST_ROOTS[@]}" || continue
         fi
+
+        mvlogger "Share Information: Name: $SHARENAME - Path: $PRIMARY_SHAREPATH"
 
         # set for a cache:yes share below its moving threshold; reset here because the find filters read it for every share
         KEEP_PRIMARY=0
@@ -1735,7 +1767,7 @@ createFilteredFilelist() {
         if [[ "$SHAREUSECACHE" == "prefer" ]]; then
             FINDSTR+=" $PREFER_SHAREPATH"
         # Alter SHAREPATH on Cache=yes
-        elif [[ "$SHAREUSECACHE" == "yes" ]]; then
+        elif [[ "$SHAREUSECACHE" == "yes" && -d "$SHAREPATH" ]]; then
             FINDSTR+=" \"${SHAREPATH}\""
         fi
 
@@ -1794,11 +1826,13 @@ createFilteredFilelist() {
             mvlogger "Skipping Hidden Files. File size are taken into account in the calculation of the threshold"
             FINDSTR="$FINDSTR -not -path '*/\.*'"
             # pipefail: a part-way find still hands du a valid list
-            if ! HIDDENFILES_RESERVED_SPACE=$(set -o pipefail; find "/mnt/$PRIMARYSTORAGENAME/$SHARENAME" -type f -name '.*' -print0 | du_total_bytes --files0-from=-); then
-                mvlogger "Error calculating size for hidden files in ${SHAREPATH}"
+            HIDDENFILES_RESERVED_SPACE=0
+            # none yet when the primary has no folder of the share: test mode, or a cache:yes share Rebalance walks
+            if [ -d "$PRIMARY_SHAREPATH" ] && ! HIDDENFILES_RESERVED_SPACE=$(set -o pipefail; find "$PRIMARY_SHAREPATH" -type f -name '.*' -print0 | du_total_bytes --files0-from=-); then
+                mvlogger "Error calculating size for hidden files in ${PRIMARY_SHAREPATH}"
                 HIDDENFILES_RESERVED_SPACE=0
             fi
-            echo "$PRIMARYSTORAGENAME|$SECONDARYSTORAGENAME|$SHARENAME|skipped|9999999999|$PRIMARYSIZETHRESH|$POOLBYTEUSED|$HIDDENFILES_RESERVED_SPACE|0|0|0|f|${SHAREPATH}/ hidden files" >>"$FILTERED_FILELIST"
+            echo "$PRIMARYSTORAGENAME|$SECONDARYSTORAGENAME|$SHARENAME|skipped|9999999999|$PRIMARYSIZETHRESH|$POOLBYTEUSED|$HIDDENFILES_RESERVED_SPACE|0|0|0|f|${PRIMARY_SHAREPATH}/ hidden files" >>"$FILTERED_FILELIST"
             mvlogger "    Hidden files are using $(bytes_to_human "$HIDDENFILES_RESERVED_SPACE")"
         fi
 
@@ -1894,9 +1928,10 @@ createFilteredFilelist() {
             read -ra SKIP_EXTS <<<"$SKIPFILETYPES"
             for ext in "${SKIP_EXTS[@]}"; do
                 FINDSTR="$FINDSTR -not -name '*.${ext//\'/\'\\\'\'}'"
-                if SKIPPED_FILETYPES_DU="$(set -o pipefail; find "/mnt/${PRIMARYSTORAGENAME}/${SHARENAME}" -type f -name "*.$ext" -print0 | du -c --block-size=1 --files0-from=- 2>/dev/null)" &&
+                [ -d "$PRIMARY_SHAREPATH" ] || continue
+                if SKIPPED_FILETYPES_DU="$(set -o pipefail; find "$PRIMARY_SHAREPATH" -type f -name "*.$ext" -print0 | du -c --block-size=1 --files0-from=- 2>/dev/null)" &&
                     SKIPPED_FILETYPES_RESERVED_SPACE=$(tail -n1 <<<"$SKIPPED_FILETYPES_DU" | cut -f1) && [ -n "$SKIPPED_FILETYPES_RESERVED_SPACE" ]; then
-                    echo "$PRIMARYSTORAGENAME|$SECONDARYSTORAGENAME|$SHARENAME|skipped|9999999999|$PRIMARYSIZETHRESH|$POOLBYTEUSED|$SKIPPED_FILETYPES_RESERVED_SPACE|0|0|0|f|$SHAREPATH/**/*.$ext" >>"$FILTERED_FILELIST"
+                    echo "$PRIMARYSTORAGENAME|$SECONDARYSTORAGENAME|$SHARENAME|skipped|9999999999|$PRIMARYSIZETHRESH|$POOLBYTEUSED|$SKIPPED_FILETYPES_RESERVED_SPACE|0|0|0|f|$PRIMARY_SHAREPATH/**/*.$ext" >>"$FILTERED_FILELIST"
                     TOTAL_SKIPPED_FILETYPES_RESERVED_SPACE=$((TOTAL_SKIPPED_FILETYPES_RESERVED_SPACE + SKIPPED_FILETYPES_RESERVED_SPACE))
                 else
                     mvlogger "Error calculating size for ${ext}"
@@ -2421,7 +2456,8 @@ syncRecordPruneUnsave() {
 # and from its other pools, while the copy is the one its sync made; drops the keys of copies removed, gone or changed
 syncRecordPrune() {
     local pool secondary share from root entries left entry path target n said store shares=$PRUNE_SHARES
-    local -a stale gone stores pools=("$POOLCFG_DIR"/*.cfg)
+    local -a stale gone stores pools
+    mapfile -t pools < <(poolNames)
     [ -s "$SYNC_RECORD" ] || shares=""
     while IFS='|' read -r pool secondary share; do
         [ -n "$share" ] || continue
@@ -2431,7 +2467,6 @@ syncRecordPrune() {
         # the share's folders on its other pools, and on the array when the secondary is a pool: a file there is not stale.
         # No -d test: a folder stat cannot read stays in, for syncRecordGone to keep the copies of its files
         for store in "${pools[@]}" user0; do
-            store=${store##*/} store=${store%.cfg}
             [ "$store" != "$pool" ] && [ "$store" != "$secondary" ] && stores+=("/mnt/$store/$share")
         done
         # shell tests alone, no command per file: on a pool not mounted, every recorded file of the share is gone
@@ -3896,9 +3931,14 @@ processTheMoves() {
             # An open name keeps its source copy alive, so moving it frees nothing: skip it like Unraid's move.
             # filesInUse takes an exclusive lease at this point, or uses fuser when leases are unavailable.
             if [ "$MOVE_IN_USE" != "yes" ] && [[ "$ACTION" =~ "move" && "$FILETYPE" = "f" ]] && [ "$NBFILES" -gt 0 ] && filesInUse "${SYNCED_FILES_ARR[@]//\/.\//\/}"; then
-                mvlogger "In use, left for a later run: $SYNCED_FILES"
                 # a move from primary left in place was not synced either, so lastCacheSync must wait
-                INUSEFILES=$((INUSEFILES + NBFILES))
+                if [ "$FILE_IN_USE_UNCHECKED" = yes ]; then
+                    mvlogger "Could not be checked for use, left for a later run: $SYNCED_FILES"
+                    UNCHECKEDFILES=$((UNCHECKEDFILES + NBFILES))
+                else
+                    mvlogger "In use, left for a later run: $SYNCED_FILES"
+                    INUSEFILES=$((INUSEFILES + NBFILES))
+                fi
                 [ "$ACTION" = "move from primary" ] && SYNCFAILED=1
                 continue
             fi
@@ -4281,6 +4321,7 @@ processTheMoves() {
     done
 
     [ "$INUSEFILES" -gt 0 ] && mvlogger "$INUSEFILES files were in use and stay on the source until a later run"
+    [ "$UNCHECKEDFILES" -gt 0 ] && mvlogger "$UNCHECKEDFILES files could not be checked for use and stay on the source until a later run"
     [ "$LINKEDFILES" -gt 0 ] && mvlogger "$LINKEDFILES files have names outside this run's plan and stay on the source until a later run"
     mvlogger "$(titleLine "Cleaning up" '-')"
     movesEnd
@@ -4462,12 +4503,14 @@ start() {
     warn_freeing_above_moving
 
     # Only start if cache enabled and present
-    if ! grep -qs 'shareCacheEnabled="yes"' $UNRAIDCFGFILE && [ $(ls /boot/config/pools/*.cfg | wc -l) -lt 2 ]; then
+    local pools
+    pools=$(poolNames | wc -l)
+    if ! grep -qs 'shareCacheEnabled="yes"' $UNRAIDCFGFILE && [ "$pools" -lt 2 ]; then
         mvlogger_t "Fatal error: cache not enabled and less than 2 pools set up." "failure"
         rm $SOFTSTOPFILE
         exit 4
     fi
-    if ! mountpoint -q /mnt/user0 && [ $(ls /boot/config/pools/*.cfg | wc -l) -lt 2 ]; then
+    if ! mountpoint -q /mnt/user0 && [ "$pools" -lt 2 ]; then
         mvlogger_t "Fatal error: cache not present, or only cache present, and less than 2 pools set up." "failure"
         rm $SOFTSTOPFILE
         exit 5

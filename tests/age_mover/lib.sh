@@ -95,6 +95,14 @@ case "$*" in
 "list -r -H -t filesystem,volume,snapshot -o name "*)
     echo "$n"; cat "$d/zfs.children" 2>/dev/null || :
     ;;
+# a pool 10% used of 1 TB
+"list -Hpo available,used "*) printf '900000000000\t100000000000\n' ;;
+# create makes the dataset's folder under its parent's mountpoint, and lists it
+"create "*)
+    p=$(awk -F'\t' -v n="${n%/*}" '(NF > 1 ? $2 : substr($1, 6)) == n { print $1; exit }' "$d/zfs" 2>/dev/null)
+    [ -n "$p" ] || { echo "cannot create '$n': parent does not exist" >&2; exit 1; }
+    mkdir -- "$p/${n##*/}" && printf '%s\t%s\n' "$p/${n##*/}" "$n" >>"$d/zfs"
+    ;;
 # unmount unlists the dataset and hides its files, keeping its folder; mount lists it and brings them back, hiding,
 # as an overlay mount does, what the folder gained meanwhile, and fails while mount has it at a private folder. The
 # hidden folder is the old one, moved away, so a process inside it sees, as on Linux, what the mount hides
@@ -354,7 +362,9 @@ planned() {
         # shellcheck disable=SC2034 # read by createFilteredFilelist and decideMoveActions
         CFGPATH=$T/shares FILTERED_FILELIST=$T/filtered HELD_FILELIST=$T/held overrideFlag=0
         createFilteredFilelist && decideMoveActions
-    ) >/dev/null 2>&1
+    ) >/dev/null 2>"$T/plan.err"
+    cp "$MOVER_LOG" "$T/plan.log" 2>/dev/null || : >"$T/plan.log"
+    check "the share loop and planner wrote nothing on stderr" "" "$(cat "$T/plan.err")"
     check "the planner's actions" "$2" "$(awk -F'|' 'NR > 1 { print $11 "|" $12 "|" $13 "|" $15 }' "$MOVER_ACTIONLIST" 2>/dev/null)"
     run_moves
     check "nothing is written to /mnt/none" no "$([ -e /mnt/none ] && echo yes || echo no)"
@@ -390,6 +400,9 @@ counter() { check "$1 is $2" "$2" "${!1}"; }
 log() { sed -E 's/^[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} //' "$MOVER_LOG"; }
 log_has() { check "log has: $1" 1 "$(log | grep -cF -- "$1" | sed 's/^[1-9][0-9]*$/1/')"; }
 log_lacks() { check "log lacks: $1" 0 "$(log | grep -cF -- "$1")"; }
+# plan_log_has / plan_log_lacks <text>: the log of planned's share loop and planner, which run_moves starts over
+plan_log_has() { check "the planning log has: $1" 1 "$(grep -cF -- "$1" "$T/plan.log" | sed 's/^[1-9][0-9]*$/1/')"; }
+plan_log_lacks() { check "the planning log lacks: $1" 0 "$(grep -cF -- "$1" "$T/plan.log")"; }
 log_count() { check "log has $1 lines with: $2" "$1" "$(log | grep -cF -- "$2")"; }
 dlog_has() { check "debug log has: $1" 1 "$(grep -cF -- "$1" "$MOVER_DEBUG_LOG" | sed 's/^[1-9][0-9]*$/1/')"; }
 dlog_lacks() { check "debug log lacks: $1" 0 "$(grep -cF -- "$1" "$MOVER_DEBUG_LOG")"; }
