@@ -1,6 +1,7 @@
 #!/bin/bash
-# The age filter of a cache:yes share that synchronizes decides moves only: its younger files stay on the pool and are
-# synchronized, through the real share loop, planner and moves; the list keeps each file's modification time for the sync.
+# The age filter and Move Size of a cache:yes share decide moves only: its younger and smaller files stay where they are,
+# and sync when the share synchronizes, through the real share loop, holds, planner and moves; the list keeps each file's
+# modification time for the sync.
 . "$(dirname "$0")/lib.sh"
 ident_cfg
 
