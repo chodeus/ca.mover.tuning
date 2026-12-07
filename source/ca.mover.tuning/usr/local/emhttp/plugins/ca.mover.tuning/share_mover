@@ -110,10 +110,18 @@ else
     SHARECFG="/boot/config/shares/${SHARENAME}.cfg"
 fi
 
-if moverRunning; then
+# Remove the pid file only while it still names this run, so overlapping runs cannot delete each other's
+# shellcheck disable=SC2329 # the EXIT traps call it
+pid_cleanup() {
+    [ "$(cat "$PIDFILE" 2>/dev/null)" = "$$" ] && rm -f "$PIDFILE"
+}
+
+if ! takePidFile; then
     mvlogger "already running"
     exit 1
 fi
+trap pid_cleanup EXIT
+trap 'exit 143' HUP INT TERM
 
 # Only start if config OK
 if [ -f $UNRAIDCFGFILE ]; then
@@ -144,12 +152,6 @@ if ! mountpoint -q /mnt/user0 && [ ${#POOLS[@]} -lt 2 ]; then
     mvlogger "Fatal error: cache not present, or only cache present, and less than 2 pools set up."
     exit 5
 fi
-
-# Remove the pid file only while it still names this run, so overlapping runs cannot delete each other's
-# shellcheck disable=SC2329 # the EXIT traps call it
-pid_cleanup() {
-    [ "$(cat "$PIDFILE" 2>/dev/null)" = "$$" ] && rm -f "$PIDFILE"
-}
 
 # Prints the write method var.ini gives when it is one mdcmd can set back: 0, 1 or auto, as mover.php checks
 write_method() {
@@ -202,10 +204,6 @@ restore_turbo() {
     TURBO_WAS=""
     trap pid_cleanup EXIT
 }
-
-trap pid_cleanup EXIT
-trap 'exit 143' HUP INT TERM
-echo $$ >"$PIDFILE"
 
 mvlogger "$(titleLine "Processing $SHARENAME share" '-')"
 if grep -qs 'shareUseCache="yes\|shareUseCache="prefer"' "$SHARECFG"; then

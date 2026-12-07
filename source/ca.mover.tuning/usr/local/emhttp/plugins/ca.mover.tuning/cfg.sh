@@ -1,7 +1,6 @@
 #!/bin/bash
-# The plugin config's reader and writer, the pool list and the running-mover check, for age_mover, debug_mover,
-# share_mover and the plg's install step. A key matches as the settings pages read it: spaces around it, and a BOM
-# before the first one, do not count.
+# Shared by age_mover, debug_mover, share_mover and the plg's install step: the plugin config's reader and writer, the
+# pool list and the running-mover check. A key matches as the settings pages read it, its spaces and a first BOM aside.
 
 # trim VAR: VAR loses its outer whitespace, the \r a CRLF line ends in too. In the C locale, so a byte that is not
 # UTF-8 cannot stop the match
@@ -75,12 +74,23 @@ poolNames() {
     done
 }
 
-# true while pid $1 is a mover: Unraid 7.4 knows one by a "mover" word in its command line (sbin/mover is_mover_pid)
-# shellcheck disable=SC2009 # pgrep -f would match any mover, not only this pid
-isMoverPid() { [ -n "$1" ] && ps h "$1" | grep -q mover; }
+# true while pid $1 is a mover: one of its arguments names one, as in the plg's remove_stale_mover_pid ("mover" alone is
+# also inside every ca.mover.tuning path)
+isMoverPid() { grep -qszE '^(.*/)?(age_|share_)?mover(\.old)?$' "/proc/$1/cmdline"; }
 
 # a run's pid, also Unraid's own mover's
 PIDFILE=/var/run/mover.pid
 
 # true while the run whose pid PIDFILE holds still runs
 moverRunning() { isMoverPid "$(head -n 1 "$PIDFILE" 2>/dev/null | tr -cd '0-9')"; }
+
+# PIDFILE names this process, unless a mover's pid is there: false then. The lock makes the check and the write one
+# step, so of two runs starting at once the second waits, then sees the first
+takePidFile() {
+    local fd="" rc=1
+    # a lock /var/run refuses leaves the check and the write as they were before it
+    exec {fd}>>"$PIDFILE.lock" && flock "$fd"
+    ! moverRunning && echo $$ >"$PIDFILE" && rc=0
+    [ -z "$fd" ] || exec {fd}>&-
+    return "$rc"
+}

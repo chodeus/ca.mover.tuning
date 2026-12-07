@@ -374,6 +374,7 @@ rm /boot/config/share.cfg
 mk cache sh/a.txt
 run 2
 check 'nothing was logged' '' "$(cat "$MOVER_LOG")"
+check 'the run removed the pid file it took' '' "$(ls /var/run/mover.pid 2>/dev/null)"
 cache_is sh sh/a.txt
 
 share 'no plugin config' yes

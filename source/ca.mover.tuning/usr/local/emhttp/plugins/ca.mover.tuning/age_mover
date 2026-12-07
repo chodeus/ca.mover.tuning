@@ -2205,8 +2205,8 @@ syncRecordRestore() {
     return 1
 }
 
-# copies the record to the flash drive (never in test mode) when it has no copy there, or changed since a copy about a
-# day old, or with "now" since any copy; an empty record has none
+# copies the record to the flash drive (never in a test mode run) when it has no copy there, or changed since a copy
+# about a day old, or with "now" since any copy; an empty record has none
 syncRecordSave() {
     local tmp=$SYNC_RECORD_FLASH.tmp mtime
     [ "$TESTMODE" != yes ] && [ -f "$SYNC_RECORD" ] || return 0
@@ -2229,7 +2229,7 @@ syncRecordSave() {
         return
     fi
     rm -f -- "$tmp"
-    mvlogger "Warning: cannot copy the sync record to $(qp "$SYNC_RECORD_FLASH"): a later run tries again"
+    mvlogger "Warning: cannot copy the sync record to $(qp "$SYNC_RECORD_FLASH"): a later run tries again; after a restart before then, the files synchronized since its last copy there (all of them, without one) are checked again"
 }
 
 # before a run moves a recorded file, whose record lines it drops: its copy on the flash drive still holds them; false
@@ -2359,11 +2359,10 @@ syncRecordLost() {
     done < <(awk -v KEY="$SYNC_RECORD_KEY" '{ sub(KEY, ""); print }' "$SYNC_RECORD" 2>/dev/null)
 }
 
-# takes the pid file as start() does, so no Mover Tuning run nor other move starts while the record changes; false, taking
-# nothing, while a run holds it
+# takePidFile, freed at exit: no Mover Tuning run nor other move starts while the record changes; false while a run
+# holds the pid file
 holdRun() {
-    moverRunning && return 1
-    echo $$ >"$PIDFILE"
+    takePidFile || return 1
     trap '[ "$(cat "$PIDFILE" 2>/dev/null)" != "$$" ] || rm -f "$PIDFILE"' EXIT
     START_TIME=$(date +%s)
 }
@@ -2416,8 +2415,11 @@ saveRecord() {
         logger -t move -- "Mover Tuning: the sync record was not copied to the flash drive at the array stop, as a run is in progress: after a restart, the files synchronized since its last copy there (all of them, without one) are checked again"
         exit 0
     fi
-    syncRecordRead && syncRecordSave now && exit 0
-    logger -t move -- "Mover Tuning: the sync record $(qp "$SYNC_RECORD") could not be read at the array stop, so it was not copied to the flash drive"
+    if ! syncRecordRead; then
+        logger -t move -- "Mover Tuning: the sync record $(qp "$SYNC_RECORD") could not be read at the array stop, so it was not copied to the flash drive"
+        exit 0
+    fi
+    syncRecordSave now
     exit 0
 }
 
@@ -4460,12 +4462,10 @@ warn_freeing_above_moving() {
 start() {
 
     # Do not start if already running
-    if moverRunning; then
+    if ! takePidFile; then
         echo "mover: already running"
         exit 1
     fi
-
-    echo $$ >"$PIDFILE"
 
     # Remove any old /var/run/moversoft.stop files
     if [ -e $SOFTSTOPFILE ]; then

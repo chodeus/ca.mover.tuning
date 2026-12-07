@@ -28,7 +28,7 @@ chmod 755 "$T/bin/logger"
 # at_stop <case> [logging]: no record, copy, pid file or syslog line; the plugin config's logging set when given
 at_stop() {
     CASE=$1
-    rm -rf "${RECORD%/*}" "${FLASH%/*}" "$UNTRUSTED" "$PIDF" "$T/syslog" "$T/held" "$T/bin/gzip" /boot/config
+    rm -rf "${RECORD%/*}" "${FLASH%/*}" "$UNTRUSTED" "$PIDF" "$T/syslog" "$T/held" "$T/bin/gzip" "$T/bin/touch" /boot/config
     mkdir -p /boot
     [ -z "${2:-}" ] || { mkdir -p "${CFG%/*}" && echo "logging=\"$2\"" >"$CFG"; }
 }
@@ -147,7 +147,19 @@ at_stop 'a copy the flash drive cannot take: the syslog has the warning, with lo
 in_ram user0/sh/a.txt
 : >"${FLASH%/*}"
 stopping
-syslog_is "Warning: cannot copy the sync record to \"$FLASH\": a later run tries again"
+syslog_is "Warning: cannot copy the sync record to \"$FLASH\": a later run tries again; after a restart before then, the files synchronized since its last copy there (all of them, without one) are checked again"
+
+at_stop 'a copy written whose date the record cannot then take: the copy holds the record, and the syslog says nothing of a read'
+in_ram user0/sh/a.txt user0/sh/b.txt
+touch "$RECORD"
+on_flash user0/sh/a.txt
+# shellcheck disable=SC2016 # the stand-in expands its own $1 and $@
+printf '#!/bin/bash\n[ "$1" != -r ] || exit 1\nexec %q "$@"\n' "$(command -v touch)" >"$T/bin/touch"
+chmod 755 "$T/bin/touch"
+stopping
+rm -f "$T/bin/touch"
+keys "the record's copy on the flash drive" "$FLASH" user0/sh/a.txt user0/sh/b.txt
+syslog_is
 
 at_stop 'forgetrecord after a restart, its copy on the flash drive damaged: the syslog has the warning, with logging No' no
 mkdir -p "${FLASH%/*}" && echo 'not gzip' >"$FLASH"
@@ -176,16 +188,41 @@ started
 check 'start() went on' 7 "$?"
 stop_bg $!
 
-CASE='start() with an empty pid file, while a terminal shows a mover log'
-: >"$PIDFILE"
-# given no pid, procps ps h lists every root process on a terminal
-printf '#!/bin/bash\n[ "$*" != h ] || { echo "4242 pts/0 S+ 0:00 tail -f /tmp/ca.mover.tuning/Mover_tuning.log"; exit; }\nexec %q "$@"\n' \
-    "$(command -v ps)" >"$T/bin/ps"
-chmod 755 "$T/bin/ps"
+CASE='start() with the pid file naming a process whose command line holds a Mover Tuning path'
+bg bash bash -c 'sleep 30; :' /tmp/ca.mover.tuning/Mover_tuning.log
+echo $! >"$PIDFILE"
 started
 check 'start() went on' 7 "$?"
-rm -f "$T/bin/ps"
+stop_bg $!
 
-rm -rf "${RECORD%/*}" "${FLASH%/*}" "$UNTRUSTED" "$PIDF" "$PIDFILE" "$SOFTSTOPFILE" "$T/syslog" "$T/held" "$T/out" \
-    "$T/bin/gzip" "$T/bin/logger" /boot/config /etc/unraid-version
+CASE='start() with an empty pid file'
+: >"$PIDFILE"
+started
+check 'start() went on' 7 "$?"
+
+CASE='start() whose lock file cannot be opened still checks the pid file and takes it'
+: >"$PIDFILE"
+rm -f "$PIDFILE.lock" && mkdir "$PIDFILE.lock"
+started
+check 'start() went on' 7 "$?"
+check 'the pid file names start()' "$$" "$(cat "$PIDFILE")"
+rmdir "$PIDFILE.lock"
+
+CASE='start() while another start holds the pid file lock waits, then sees that run'
+bg mover sleep 30
+run=$!
+: >"$PIDFILE"
+rm -f "$T/locked"
+# the other start: its lock taken, it writes its run's pid half a second later
+( flock 9 && : >"$T/locked" && sleep 0.5 && echo "$run" >"$PIDFILE" ) 9>>"$PIDFILE.lock" &
+holder=$!
+for _ in {1..100}; do [ -e "$T/locked" ] && break; sleep 0.05; done
+started
+check 'start() exited 1' 1 "$?"
+check 'start() said so' 'mover: already running' "$(cat "$T/out")"
+wait "$holder"
+stop_bg "$run"
+
+rm -rf "${RECORD%/*}" "${FLASH%/*}" "$UNTRUSTED" "$PIDF" "$PIDF.lock" "$PIDFILE" "$PIDFILE.lock" "$SOFTSTOPFILE" "$T/syslog" \
+    "$T/held" "$T/out" "$T/locked" "$T/bin/gzip" "$T/bin/logger" /boot/config /etc/unraid-version
 finish
