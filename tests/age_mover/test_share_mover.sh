@@ -650,6 +650,6 @@ scripts_ran before after
 syslog_is "${SCRIPTS_LOG[@]}"
 notices ''
 
-rm -rf "${ROOTS[@]}" /boot/config /var/local/emhttp /var/run/mover.pid /usr/local/sbin/mdcmd /etc/unraid-version "${RECORD%/*}" \
+rm -rf "${ROOTS[@]}" /boot/config /var/local/emhttp /var/run/mover.pid /var/run/mover.pid.lock /usr/local/sbin/mdcmd /etc/unraid-version "${RECORD%/*}" \
     "${FLASH%/*}" "$UNTRUSTED" "$T/bin/logger"
 finish

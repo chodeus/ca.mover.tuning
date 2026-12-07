@@ -205,8 +205,16 @@ CASE='start() whose lock file cannot be opened still checks the pid file and tak
 rm -f "$PIDFILE.lock" && mkdir "$PIDFILE.lock"
 started
 check 'start() went on' 7 "$?"
+check 'start() said once why the lock failed' '1|1' "$(grep -c 'Is a directory' "$T/out")|$(wc -l <"$T/out")"
 check 'the pid file names start()' "$$" "$(cat "$PIDFILE")"
 rmdir "$PIDFILE.lock"
+
+CASE='start() whose pid file cannot be written goes on, and says why'
+rm -f "$PIDFILE" && mkdir "$PIDFILE"
+started
+check 'start() went on' 7 "$?"
+check 'start() said why the pid file was not written' 1 "$(grep -c 'Is a directory' "$T/out")"
+rmdir "$PIDFILE"
 
 CASE='start() while another start holds the pid file lock waits, then sees that run'
 bg mover sleep 30

@@ -88,9 +88,9 @@ moverRunning() { isMoverPid "$(head -n 1 "$PIDFILE" 2>/dev/null | tr -cd '0-9')"
 # step, so of two runs starting at once the second waits, then sees the first
 takePidFile() {
     local fd="" rc=1
-    # a lock /var/run refuses leaves the check and the write as they were before it
+    # a lock or a write /var/run refuses says so on stderr, and the run goes on as it did before the lock
     exec {fd}>>"$PIDFILE.lock" && flock "$fd"
-    ! moverRunning && echo $$ >"$PIDFILE" && rc=0
+    ! moverRunning && rc=0 && echo $$ >"$PIDFILE"
     [ -z "$fd" ] || exec {fd}>&-
     return "$rc"
 }
