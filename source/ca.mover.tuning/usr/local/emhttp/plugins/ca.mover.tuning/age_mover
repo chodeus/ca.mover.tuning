@@ -38,7 +38,6 @@
 # If an error occurs in copying a file, the partial file, if present, is deleted and the
 # operation continues on to the next file.
 
-PIDFILE="/var/run/mover.pid"
 SOFTSTOPFILE="/var/run/moversoft.stop"
 WATCHDOGSTAMP="/var/run/mover.watchdog"
 # the Pause button: the run holds while it exists
@@ -2360,6 +2359,15 @@ syncRecordLost() {
     done < <(awk -v KEY="$SYNC_RECORD_KEY" '{ sub(KEY, ""); print }' "$SYNC_RECORD" 2>/dev/null)
 }
 
+# takes the pid file as start() does, so no Mover Tuning run nor other move starts while the record changes; false, taking
+# nothing, while a run holds it
+holdRun() {
+    moverRunning && return 1
+    echo $$ >"$PIDFILE"
+    trap '[ "$(cat "$PIDFILE" 2>/dev/null)" != "$$" ] || rm -f "$PIDFILE"' EXIT
+    START_TIME=$(date +%s)
+}
+
 # before Unraid's move, which leaves the record as it is: a file it puts back where a recorded copy was lost would read as
 # that copy, and the prune would remove it. Exits 1, so no move runs, while another move runs or such a key stays
 forgetRecord() {
@@ -2367,14 +2375,10 @@ forgetRecord() {
     local stuck=$SYNC_RECORD_FLASH lost MOVER_LOG=/dev/null LOGLEVEL=1
     local template="The move did not start: it cannot remove %s, and with that file a later Mover Tuning run could remove a file the move puts on the secondary storage. Remove it, then start the move again."
     exec >/dev/null
-    if moverRunning; then
+    if ! holdRun; then
         logger -t move -- "Mover Tuning: the move did not start: another move is running"
         exit 1
     fi
-    # held as start() holds it: no Mover Tuning run, nor another such move, starts while the record changes
-    echo $$ >"$PIDFILE"
-    trap '[ "$(cat "$PIDFILE" 2>/dev/null)" != "$$" ] || rm -f "$PIDFILE"' EXIT
-    START_TIME=$(date +%s)
     if syncRecordRead; then
         lost=$(syncRecordLost)
         [ -n "$lost" ] || exit 0
@@ -2408,13 +2412,10 @@ saveRecord() {
     local MOVER_LOG=/dev/null LOGLEVEL=1
     exec >/dev/null
     [ -e "$SYNC_RECORD" ] || [ -e "$SYNC_RECORD.changes" ] || exit 0
-    if moverRunning; then
+    if ! holdRun; then
         logger -t move -- "Mover Tuning: the sync record was not copied to the flash drive at the array stop, as a run is in progress: after a restart, the files synchronized since its last copy there (all of them, without one) are checked again"
         exit 0
     fi
-    echo $$ >"$PIDFILE"
-    trap '[ "$(cat "$PIDFILE" 2>/dev/null)" != "$$" ] || rm -f "$PIDFILE"' EXIT
-    START_TIME=$(date +%s)
     syncRecordRead && syncRecordSave now && exit 0
     logger -t move -- "Mover Tuning: the sync record $(qp "$SYNC_RECORD") could not be read at the array stop, so it was not copied to the flash drive"
     exit 0

@@ -79,5 +79,8 @@ poolNames() {
 # shellcheck disable=SC2009 # pgrep -f would match any mover, not only this pid
 isMoverPid() { [ -n "$1" ] && ps h "$1" | grep -q mover; }
 
-# true while the run whose pid the caller's PIDFILE holds still runs
+# a run's pid, also Unraid's own mover's
+PIDFILE=/var/run/mover.pid
+
+# true while the run whose pid PIDFILE holds still runs
 moverRunning() { isMoverPid "$(head -n 1 "$PIDFILE" 2>/dev/null | tr -cd '0-9')"; }

@@ -12,9 +12,9 @@ EVENT=$PLUGIN/event/stopping
 RECORD=$(sed -n 's/^SYNC_RECORD="\(.*\)"$/\1/p' "$PLUGIN/age_mover")
 FLASH=$(sed -n 's/^SYNC_RECORD_FLASH="\(.*\)"$/\1/p' "$PLUGIN/age_mover")
 UNTRUSTED=$(sed -n 's/^SYNC_RECORD_UNTRUSTED="\(.*\)"$/\1/p' "$PLUGIN/age_mover")
-PIDF=$(sed -n 's/^PIDFILE="\(.*\)"$/\1/p' "$PLUGIN/age_mover")
+PIDF=$(sed -n 's/^PIDFILE=//p' "$PLUGIN/cfg.sh")
 [ -n "$RECORD" ] && [ -n "$FLASH" ] && [ -n "$UNTRUSTED" ] && [ -n "$PIDF" ] ||
-    { echo "test_record_stop.sh: no SYNC_RECORD, SYNC_RECORD_FLASH, SYNC_RECORD_UNTRUSTED or PIDFILE read from $PLUGIN/age_mover" >&2; exit 2; }
+    { echo "test_record_stop.sh: no SYNC_RECORD, SYNC_RECORD_FLASH or SYNC_RECORD_UNTRUSTED read from $PLUGIN/age_mover, or PIDFILE from cfg.sh" >&2; exit 2; }
 CFG=/boot/config/plugins/ca.mover.tuning/ca.mover.tuning.cfg
 HOUR_AGO=$(($(date +%s) - 3600))
 GZIP=$(command -v gzip)

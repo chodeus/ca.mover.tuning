@@ -5,7 +5,6 @@
 read -r -d '' mt_argv0 </proc/$$/cmdline
 [ "$mt_argv0" = mover ] || exec -a mover /bin/bash "$0" "$@"
 
-PIDFILE="/var/run/mover.pid"
 UNRAIDCFGFILE="/boot/config/share.cfg"
 MOVERTUNINGCFGFILE="/boot/config/plugins/ca.mover.tuning/ca.mover.tuning.cfg"
 # shellcheck source=cfg.sh source-path=SCRIPTDIR
