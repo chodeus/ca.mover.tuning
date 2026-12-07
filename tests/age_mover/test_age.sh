@@ -31,7 +31,7 @@ touch -d '10 days ago' /mnt/cache/sh/old.txt
 planned "$yes" "move from primary|/mnt/cache|/mnt/user0|sh/old.txt"$'\n'"sync from primary|/mnt/cache|/mnt/user0|sh/new.txt"
 cache_is sh sh/new.txt
 array_is sh sh/new.txt sh/old.txt
-plan_log_has 'Age applied when planning: files younger than 5 days stay on cache'
+plan_log_has 'Age applied when planning: files younger than 5 days stay where they are'
 plan_log_lacks 'Adding Age'
 
 begin "a share that does not synchronize keeps its file younger than the age filter on its pool, unsynced; an older one moves" "${MOVE[@]}"
@@ -40,7 +40,7 @@ touch -d '10 days ago' /mnt/cache/sh/old.txt
 planned "$yes" "move from primary|/mnt/cache|/mnt/user0|sh/old.txt"$'\n'"keep on primary|/mnt/cache|none|sh/new.txt"
 cache_is sh sh/new.txt
 array_is sh sh/old.txt
-plan_log_has 'Age applied when planning: files younger than 5 days stay on cache'
+plan_log_has 'Age applied when planning: files younger than 5 days stay where they are'
 plan_log_lacks 'Age (modification time)'
 
 begin "with CTIME, a file of an old modification time but a new change time, as after a rename, stays and is synchronized" \
@@ -50,6 +50,13 @@ touch -d '10 days ago' /mnt/cache/sh/renamed.txt
 planned "$yes" "sync from primary|/mnt/cache|/mnt/user0|sh/renamed.txt"
 cache_is sh sh/renamed.txt
 array_is sh sh/renamed.txt
+
+begin "with CTIME and ATIME both on, as a hand-edited config can have them, the change time decides the age, as for find" \
+    synchronizeCache yes ctime yes atime yes "${MOVE[@]}"
+mk cache sh/a.txt
+touch -a -d '10 days ago' /mnt/cache/sh/a.txt
+planned "$yes" "sync from primary|/mnt/cache|/mnt/user0|sh/a.txt"
+cache_is sh sh/a.txt
 
 begin "with ATIME, the file of a new access time stays and is synchronized; the one of an old access time moves" \
     synchronizeCache yes atime yes "${MOVE[@]}"
@@ -99,6 +106,7 @@ touch -d '10 days ago' /mnt/other/sh/old.txt
 planned "$yes" "move unattended to secondary|/mnt/other|/mnt/user0|sh/old.txt"$'\n'"keep misplaced|/mnt/other|none|sh/new.txt"
 holds other sh sh/new.txt
 array_is sh sh/old.txt
+plan_log_has 'Warning: 1 files are stored outside their primary or secondary storages and this run leaves them there.'
 
 begin "below the moving threshold, a synchronizing share syncs its files younger and older than the age filter" \
     synchronizeCache yes age yes daysold 5 movingThreshold 100

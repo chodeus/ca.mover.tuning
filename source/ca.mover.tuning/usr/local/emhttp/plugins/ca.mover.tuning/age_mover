@@ -1648,7 +1648,7 @@ createFilteredFilelist() {
 
         mvlogger "Share Information: Name: $SHARENAME - Path: $PRIMARY_SHAREPATH"
 
-        # set for a cache:yes share below its moving threshold; reset here because the find filters read it for every share
+        # set for a cache:yes share below its moving threshold; reset here because the Move Size block reads it for every share
         KEEP_PRIMARY=0
 
         # Move All (cache:yes shares only) above its threshold moves everything: none of the filters below applies
@@ -1783,7 +1783,7 @@ createFilteredFilelist() {
         if [ "$MOVE_ALL" = "no" ] && [ "$AGE" -ge 1 ] && [ "$SHAREUSECACHE" = "yes" ]; then
             # find leaving younger files out would hide them from syncing and part a hardlink group across shares: the planner keeps them
             MOVE_AGE=$AGE
-            mvlogger "Age applied when planning: files younger than ${AGE} days stay on $PRIMARYSTORAGENAME"
+            mvlogger "Age applied when planning: files younger than ${AGE} days stay where they are"
         elif [ "$MOVE_ALL" = "no" ] && [ "$AGE" -ge 1 ]; then
             mvlogger "Adding Age"
             RAGE=$((AGE - 1))
@@ -1809,7 +1809,7 @@ createFilteredFilelist() {
             elif [ "$SIZE" -gt 0 ] && [ "$SHAREUSECACHE" = "yes" ]; then
                 # as with the age: find leaving the smaller files out would hide them from syncing and part a hardlink group
                 MOVE_MIN=$SIZE
-                mvlogger "Move Size applied when planning: files of ${SIZE} MiB or less stay on $PRIMARYSTORAGENAME"
+                mvlogger "Move Size applied when planning: files of ${SIZE} MiB or less stay where they are"
             elif [ "$SIZE" -gt 0 ]; then
                 mvlogger "Adding Move Size: ${SIZE} MiB"
                 FINDSTR="$FINDSTR -size +${SIZE}M"
@@ -1936,10 +1936,10 @@ createFilteredFilelist() {
             mvlogger "    Ignored filetypes are using $(bytes_to_human $TOTAL_SKIPPED_FILETYPES_RESERVED_SPACE)"
         fi
 
-        # the list time: the change time (CTIME option, the time find -ctime tests), the access time (ATIME) or the modification time
+        # the list time, picked as the age test above picks it: the change time (CTIME), else the access time (ATIME), else the modification time
         LISTTIME=%T@
-        [ "$CTIME" == "yes" ] && LISTTIME=%C@
         [ "$ATIME" == "yes" ] && LISTTIME=%A@
+        [ "$CTIME" == "yes" ] && LISTTIME=%C@
         #Add Size to find string and pass to awk to modify some fields
         FINDSTR="$FINDSTR -printf '$LISTTIME|%s|%S|%n|%i|%y|%T@|%p|\0'"
         FINDSTR="$FINDSTR | awk -v RS='\0' -v FS='|' \
@@ -2640,10 +2640,9 @@ decideMoveActions() {
         function unrecorded(share, size) { return use_record && may_sync(share, size) && !(record_key() in recorded) }
         # mirrors the key syncRecordNote writes: secondary storage, then the path below the pool
         function record_key(   p) { p = full_path(); return $2 substr(p, index(substr(p, 6), "/") + 5) }
-        # whether the move size left to the planner keeps a file of that size where it is (find -size +NM listed only larger files)
-        function small(share, size) { return move_min[share] && size <= move_min[share] }
-        # whether the move age left to the planner keeps a file of that list time where it is (the age test of find listed only older files)
-        function young(share, t) { return move_age[share] && now - t < move_age[share] }
+        # whether the move size or age left to the planner keeps a file of that size and list time where it is (find listed
+        # only the larger and older files)
+        function kept_back(share, size, t) { return (move_min[share] && size <= move_min[share]) || (move_age[share] && now - t < move_age[share]) }
         BEGIN {
             FS = OFS = "|"
 
@@ -2709,7 +2708,7 @@ decideMoveActions() {
                 split(full_path(), parts, "/")
                 group = parts[3] "|" $10 "|" $11 "|" $5
                 group_seen[group] = 1
-                if (keep_primary[$3] || small($3, $8) || young($3, $5)) group_keep[group] = 1
+                if (keep_primary[$3] || kept_back($3, $8, $5)) group_keep[group] = 1
                 if (share_syncs($3, $8)) group_sync[group] = 1
                 if (unrecorded($3, $8)) group_unrec[group] = 1
             }
@@ -2743,7 +2742,7 @@ decideMoveActions() {
                 group = storage_pool "|" $10 "|" $11 "|" $5
                 grouped = (group in group_seen)
             }
-            keep = grouped ? (group in group_keep) : (keep_primary[$3] || small($3, file_size) || young($3, $5))
+            keep = grouped ? (group in group_keep) : (keep_primary[$3] || kept_back($3, file_size, $5))
 
             # Handle hardlinks
             if ($10 > 1) {
@@ -2844,7 +2843,7 @@ decideMoveActions() {
                     }
                 } else {
                     # a move size or age left to the planner keeps smaller or younger misplaced files where they are, as find left them out before
-                    if (REBALANCESHARES == "yes" && $4 != "skipped" && !held && !small($3, file_size) && !young($3, $5)) {
+                    if (REBALANCESHARES == "yes" && $4 != "skipped" && !held && !kept_back($3, file_size, $5)) {
                         # a cache:only or cache:no share keeps all its files on its primary
                         action = ($4 == "only" || $4 == "no" || ($4 == "prefer" && remaining_bytes_used[$1] <= $6)) ? "move unattended to primary" : "move unattended to secondary"
                         source = storage_path
@@ -2937,7 +2936,7 @@ decideMoveActions() {
 
     # Print stats
     if [ "$UNATTENDEDFILES" -gt 0 ]; then
-        mvlogger "Warning: $UNATTENDEDFILES files are stored outside their primary or secondary storages and won't be moved according to actual settings."
+        mvlogger "Warning: $UNATTENDEDFILES files are stored outside their primary or secondary storages and this run leaves them there."
     fi
     if [ $((TOTALFILES + TOTALFOLDERS)) -gt 0 ]; then
         mvlogger "A total of $TOTALFILES files and $TOTALFOLDERS folders representing $(bytes_to_human $TOTALSIZE) will be moved/synced:"
