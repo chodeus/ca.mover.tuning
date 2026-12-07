@@ -1,6 +1,6 @@
 #!/bin/bash
 # The age filter of a cache:yes share that synchronizes decides moves only: its younger files stay on the pool and are
-# synchronized, through the real share loop, planner and moves.
+# synchronized, through the real share loop, planner and moves; the list keeps each file's modification time for the sync.
 . "$(dirname "$0")/lib.sh"
 
 yes='shareUseCache="yes"\nshareCachePool="cache"'
@@ -75,6 +75,26 @@ planned "$yes" "move from primary|/mnt/cache|/mnt/user0|sh/new.txt"
 cache_is sh
 array_is sh sh/new.txt
 plan_log_lacks 'Age applied when planning'
+
+begin "with CTIME, the list holds each file's change time and its modification time, also past the step that drops the array's duplicates" \
+    synchronizeCache yes ctime yes
+mkdir -p "$T/shares" "$POOLCFG_DIR" /mnt/cache/pr
+touch "$POOLCFG_DIR/cache.cfg"
+printf 'shareUseCache="yes"\nshareCachePool="cache"\n' >"$T/shares/sh.cfg"
+printf 'shareUseCache="prefer"\nshareCachePool="cache"\n' >"$T/shares/pr.cfg"
+mk cache sh/k.txt
+mk disk1 pr/d.txt
+touch -d @1600000000 /mnt/cache/sh/k.txt /mnt/disk1/pr/d.txt
+(
+    # shellcheck disable=SC2034 # read by createFilteredFilelist
+    CFGPATH=$T/shares FILTERED_FILELIST=$T/filtered overrideFlag=0
+    createFilteredFilelist
+) >/dev/null 2>"$T/plan.err"
+check "the share loop wrote nothing on stderr" "" "$(cat "$T/plan.err")"
+check "each file's modification time, and whether its listed change time is later" \
+    "/mnt/cache/sh/k.txt 1600000000 later"$'\n'"/mnt/disk1/pr/d.txt 1600000000 later" \
+    "$(awk -F'|' 'NR > 1 { print $13, $9, ($5 > $9 ? "later" : "not later") }' "$T/filtered" | LC_ALL=C sort)"
+rm -rf "$T/shares" "$POOLCFG_DIR"
 
 begin "a cache:prefer share's file on the array younger than the age filter stays there; an older one comes to the pool" \
     synchronizeCache yes age yes daysold 5

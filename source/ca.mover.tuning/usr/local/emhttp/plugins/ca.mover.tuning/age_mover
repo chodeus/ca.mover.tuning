@@ -1410,9 +1410,6 @@ warnRamFolder() {
     mvlogger_t "Mover Tuning found %s, a folder in RAM, not a disk or pool: anything in it is lost at the next reboot. Earlier versions of Mover Tuning moved files of cache:no shares there when rebalancing: move them back to their shares now." "failure" "/mnt/none"
 }
 
-# prints 1 when the list holds modified times, as it does unless the CTIME or ATIME setting in force is on
-listsMtime() { [ "$CTIME" = yes ] || [ "$ATIME" = yes ] || echo 1; }
-
 # makes share folder $1 on the primary for moves onto it, a dataset on a ZFS pool when its name allows, with the owner
 # and mode of the first of folders $2... that is there; keeps one another process made first; else warns and returns 1
 makeShareFolder() {
@@ -1453,7 +1450,7 @@ createFilteredFilelist() {
     STALE_TEMPS=$FILTERED_FILELIST.stale
 
     # create a file containing the list off all shareUseCache yes or prefer whith this format:
-    echo "PRIMARYSTORAGENAME|SECONDARYSTORAGENAME|SHARENAME|SHAREUSECACHE|MODIFYTIME|PRIMARYSIZETHRESH|POOLUSED|FILESIZE|SPARSENESS|NBLINKS|INODE|FILETYPE|FILEPATH" >"$FILTERED_FILELIST"
+    echo "PRIMARYSTORAGENAME|SECONDARYSTORAGENAME|SHARENAME|SHAREUSECACHE|MODIFYTIME|PRIMARYSIZETHRESH|POOLUSED|FILESIZE|MTIME|NBLINKS|INODE|FILETYPE|FILEPATH" >"$FILTERED_FILELIST"
     SHARE_SYNC_SETTINGS=""
     PRUNE_SHARES=""
 
@@ -1491,8 +1488,8 @@ createFilteredFilelist() {
             getMoverSettings "$MOVERTUNINGCFGFILE"
             mvlogger "------------------------------------------------------------------------"
         fi
-        # decideMoveActions takes each share's Synchronize setting, mark and list time kind from here
-        SHARE_SYNC_SETTINGS+="$SYNCHRONIZECACHE|$LASTCACHESYNC|$(listsMtime)|$SHARENAME"$'\n'
+        # decideMoveActions takes each share's Synchronize setting and mark from here
+        SHARE_SYNC_SETTINGS+="$SYNCHRONIZECACHE|$LASTCACHESYNC|$SHARENAME"$'\n'
 
         # Determine primary storage: a cache:no share's is the array, whatever pool its settings kept
         PRIMARYSTORAGENAME=$(grep "shareCachePool=" "$SHARECFG" | cut -d'=' -f 2 | tr -d '"' | tr -d '\r')
@@ -1958,6 +1955,8 @@ createFilteredFilelist() {
         fi
         # the path is field 7 up to the trailing separator; a name containing a pipe must stay whole
         FINDSTR="$FINDSTR path = \$7; for (i = 8; i < NF; i++) path = path \"|\" \$i;"
+        # field 9 keeps the modification time, which the sync check reads whatever time field 5 holds
+        FINDSTR="$FINDSTR mtime = \$1;"
         # a line break in a name would split this newline-delimited row into a forged one: the name is skipped
         FINDSTR="$FINDSTR if (path ~ /[\\n\\r]/) { gsub(/[\\n\\r]/, \"?\", path); print \"Skipping a name holding a line break: \" path > \"/dev/stderr\"; next }"
         # Change time (CTIME option, the time find -ctime tests) or access time (ATIME) comes from stat, which awk runs through
@@ -1985,7 +1984,7 @@ createFilteredFilelist() {
         #                \$2 = result;
         #            "
         #        fi
-        FINDSTR="$FINDSTR printf \"%s|%s|%s|%s|%d|%d|%d|%d|%g|%d|%d|%s|%s\\n\", PRIMARYSTORAGENAME, SECONDARYSTORAGENAME, SHARENAME, SHAREUSECACHE, \$1, PRIMARYSIZETHRESH, POOLBYTEUSED, \$2, \$3, \$4, \$5, \$6, path}'"
+        FINDSTR="$FINDSTR printf \"%s|%s|%s|%s|%d|%d|%d|%d|%d|%d|%d|%s|%s\\n\", PRIMARYSTORAGENAME, SECONDARYSTORAGENAME, SHARENAME, SHAREUSECACHE, \$1, PRIMARYSIZETHRESH, POOLBYTEUSED, \$2, mtime, \$4, \$5, \$6, path}'"
 
         # Send FINDSTR to debug
         mvDebuglogger "FINDSTR: $FINDSTR" "[$SHARENAME] share Find Function"
@@ -2039,12 +2038,10 @@ createFilteredFilelist() {
                 }
                 # Initialize previous inode and dictionary for pool sums
                 previous_inode = 0
-
-                # Print new header
-                printf "PRIMARYSTORAGENAME|SECONDARYSTORAGENAME|SHARENAME|SHAREUSECACHE|MODIFYTIME|PRIMARYSIZETHRESH|POOLUSED|FILESIZE|SPARSENESS|NBLINKS|INODE|FILETYPE|FILEPATH\n"
             }
 
-            NR > 1 { # Main loop, skip header line
+            NR == 1 { print; next }
+            { # Main loop
                 if (system("[ -e \"" SOFTSTOPFILE "\" ]") == 0) {
                     exit 1
                 }
@@ -2053,7 +2050,7 @@ createFilteredFilelist() {
                 # Handle duplicates
                 key = $3 "|" $5 "|" $8 "|" file_path
                 if (! is_duplicate(key)) {
-                    printf "%s|%s|%s|%s|%d|%d|%d|%d|%g|%d|%d|%s|%s\n", $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, full_path()
+                    printf "%s|%s|%s|%s|%d|%d|%d|%d|%d|%d|%d|%s|%s\n", $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, full_path()
                 }
             }' >"$FILTERED_FILELIST"
         mvlogger "Sorting"
@@ -2627,39 +2624,37 @@ decideMoveActions() {
 
     ## Proceed with files
     # Fields: $1:PRIMARYSTORAGENAME $2:SECONDARYSTORAGENAME $3:SHARENAME $4:SHAREUSECACHE $5:MODIFYTIME
-    # $6:PRIMARYSIZETHRESH $7:POOLUSED $8:FILESIZE $9:SPARSENESS $10:NBLINKS $11:INODE $12:FILETYPE $13:FILEPATH
+    # $6:PRIMARYSIZETHRESH $7:POOLUSED $8:FILESIZE $9:MTIME $10:NBLINKS $11:INODE $12:FILETYPE $13:FILEPATH
 
-    RECORD=$([ "$SYNC_RECORD_OK" != yes ] || echo "$SYNC_RECORD") SHARE_PLAN_RULES="$SHARE_PLAN_RULES" SHARE_SYNC_SETTINGS="$SHARE_SYNC_SETTINGS" awk -F"|" -v RECORD_KEY="$SYNC_RECORD_KEY" -v LIST_MTIME="$(listsMtime)" -v AGE="$AGE" -v STATS_FILE="$STATS_FILE" -v LASTCACHESYNC="$LASTCACHESYNC" -v SOFTSTOPFILE="$SOFTSTOPFILE" -v SYNCHRONIZECACHE="$SYNCHRONIZECACHE" -v REBALANCESHARES="$REBALANCESHARES" -v RESYNCHRONIZECACHE="$RESYNCHRONIZECACHE" -v HELD_FILELIST="$HELD_FILELIST" '
+    RECORD=$([ "$SYNC_RECORD_OK" != yes ] || echo "$SYNC_RECORD") SHARE_PLAN_RULES="$SHARE_PLAN_RULES" SHARE_SYNC_SETTINGS="$SHARE_SYNC_SETTINGS" awk -F"|" -v RECORD_KEY="$SYNC_RECORD_KEY" -v AGE="$AGE" -v STATS_FILE="$STATS_FILE" -v LASTCACHESYNC="$LASTCACHESYNC" -v SOFTSTOPFILE="$SOFTSTOPFILE" -v SYNCHRONIZECACHE="$SYNCHRONIZECACHE" -v REBALANCESHARES="$REBALANCESHARES" -v RESYNCHRONIZECACHE="$RESYNCHRONIZECACHE" -v HELD_FILELIST="$HELD_FILELIST" '
         # the path is the last field and may itself contain the separator
         function full_path(   p, i) { p = $13; for (i = 14; i <= NF; i++) p = p "|" $i; return p }
-        # the Synchronize, lastCacheSync and list time kind of a share, as getMoverSettings resolved them for it (else the global ones)
+        # the Synchronize and lastCacheSync of a share, as getMoverSettings resolved them for it (else the global ones)
         function share_sync(share) {
             if (share in sync_on) return
             sync_on[share] = (share in resolved_sync) ? resolved_sync[share] : global_sync
             sync_mark[share] = (share in resolved_mark) ? resolved_mark[share] : global_mark
-            list_mtime[share] = (share in resolved_mtime) ? resolved_mtime[share] : LIST_MTIME
         }
         # whether share syncs a kept file of that size at all: Synchronize on, under its size limit
         function may_sync(share, size) {
             share_sync(share)
             return sync_on[share] == "yes" && (!sync_max[share] || size < sync_max[share])
         }
-        # whether share syncs a kept file of that time and size: at or after its lastCacheSync, or changed since its recorded copy
-        # whatever its date
-        function share_syncs(share, t, size) { return may_sync(share, size) && (t >= sync_mark[share] || RESYNCHRONIZECACHE == "yes" || copy_changed(share, size, t)) }
-        # the list holds ctimes or atimes for a share with those settings on, so only the size can be compared then
-        function copy_changed(share, size, t,   r, k) {
+        # whether share syncs the kept file of this row at that size: dated at or after its lastCacheSync by the later of its list
+        # time (a change or access time with CTIME or ATIME) and its modification time, or changed since its recorded copy
+        function share_syncs(share, size) { return may_sync(share, size) && (($5 > $9 ? $5 : $9) >= sync_mark[share] || RESYNCHRONIZECACHE == "yes" || copy_changed(size)) }
+        function copy_changed(size,   r, k) {
             # a folder syncs by date only: a key it matches is that of a file once at its place
             if ($12 != "f" || !use_record || !((k = record_key()) in recorded)) return 0
             split(recorded[k], r, "|")
-            return r[1] != size || (list_mtime[share] && r[2] != t)
+            return r[1] != size || r[2] != $9
         }
         function unrecorded(share, size) { return use_record && may_sync(share, size) && !(record_key() in recorded) }
         # mirrors the key syncRecordNote writes: secondary storage, then the path below the pool
         function record_key(   p) { p = full_path(); return $2 substr(p, index(substr(p, 6), "/") + 5) }
         # whether the move size left to the planner keeps a file of that size where it is (find -size +NM listed only larger files)
         function small(share, size) { return move_min[share] && size <= move_min[share] }
-        # whether the move age left to the planner keeps a file of that list time where it is (find -mtime +N listed only older files)
+        # whether the move age left to the planner keeps a file of that list time where it is (the age test of find listed only older files)
         function young(share, t) { return move_age[share] && now - t < move_age[share] }
         BEGIN {
             FS = OFS = "|"
@@ -2670,16 +2665,15 @@ decideMoveActions() {
             # Initialize previous inode and dictionary for pool sums
             previous_inode = 0
 
-            # the global Synchronize and lastCacheSync, and those of each share as getMoverSettings resolved them ("sync|mark|mtime|share" rows)
+            # the global Synchronize and lastCacheSync, and those of each share as getMoverSettings resolved them ("sync|mark|share" rows)
             global_sync = SYNCHRONIZECACHE
             global_mark = LASTCACHESYNC + 0
             n = split(ENVIRON["SHARE_SYNC_SETTINGS"], share_rows, "\n")
             for (i = 1; i <= n; i++) {
-                if (split(share_rows[i], f, "|") < 4) continue
-                share = substr(share_rows[i], length(f[1]) + length(f[2]) + length(f[3]) + 4)
+                if (split(share_rows[i], f, "|") < 3) continue
+                share = substr(share_rows[i], length(f[1]) + length(f[2]) + 3)
                 resolved_sync[share] = f[1]
                 resolved_mark[share] = f[2] + 0
-                resolved_mtime[share] = f[3] + 0
             }
 
             # the copies the record holds, read only when a share syncs; an empty RECORD (unreadable) means none is used
@@ -2728,7 +2722,7 @@ decideMoveActions() {
                 group = parts[3] "|" $10 "|" $11 "|" $5
                 group_seen[group] = 1
                 if (keep_primary[$3] || small($3, $8) || young($3, $5)) group_keep[group] = 1
-                if (share_syncs($3, $5, $8)) group_sync[group] = 1
+                if (share_syncs($3, $8)) group_sync[group] = 1
                 if (unrecorded($3, $8)) group_unrec[group] = 1
             }
             next
@@ -2809,7 +2803,7 @@ decideMoveActions() {
                 if (action == "keep on primary") {
                     source = storage_path
                     if ($4 != "only" && $4 != "skipped" && $4 != "prefer") {
-                        if (grouped ? (group in group_sync) : share_syncs($3, $5, file_size)) action = "sync from primary"
+                        if (grouped ? (group in group_sync) : share_syncs($3, file_size)) action = "sync from primary"
                         # a file whose copy the record lacks (renamed, or new with an old date) syncs whatever its date, a hardlink group whole
                         else if ($12 == "f" && (grouped ? (group in group_unrec) : unrecorded($3, file_size))) action = "sync unrecorded from primary"
                     }

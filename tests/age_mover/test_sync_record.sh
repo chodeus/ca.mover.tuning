@@ -8,22 +8,21 @@ OLD="2020-01-01 00:00:00.123456789"
 MARK=1767323045
 
 # plan [share/path]...: decideMoveActions on these /mnt/cache rows of share sh, which keeps them and syncs from MARK; RULES,
-# TIME (each file's list time), LISTM (0: the share lists ctimes) and SHARESYNC (its own Synchronize) override the defaults
+# TIME (each file's list time, as a change or access time) and SHARESYNC (its own Synchronize) override the defaults
 plan() {
     local p m s n i y
     FILTERED_FILELIST=$T/filtered HELD_FILELIST=$T/held overrideFlag=0
     : >"$HELD_FILELIST"
     {
-        echo 'PRIMARYSTORAGENAME|SECONDARYSTORAGENAME|SHARENAME|SHAREUSECACHE|MODIFYTIME|PRIMARYSIZETHRESH|POOLUSED|FILESIZE|SPARSENESS|NBLINKS|INODE|FILETYPE|FILEPATH'
+        echo 'PRIMARYSTORAGENAME|SECONDARYSTORAGENAME|SHARENAME|SHAREUSECACHE|MODIFYTIME|PRIMARYSIZETHRESH|POOLUSED|FILESIZE|MTIME|NBLINKS|INODE|FILETYPE|FILEPATH'
         for p; do
             read -r m s n i < <(stat -c '%Y %s %h %i' "/mnt/cache/$p")
-            m=${TIME:-$m}
             y=f
             [ ! -d "/mnt/cache/$p" ] || y=d
-            printf 'cache|user0|sh|yes|%s|0|0|%s|0|%s|%s|%s|/mnt/cache/%s\n' "$m" "$s" "$n" "$i" "$y" "$p"
+            printf 'cache|user0|sh|yes|%s|0|0|%s|%s|%s|%s|%s|/mnt/cache/%s\n' "${TIME:-$m}" "$s" "$m" "$n" "$i" "$y" "$p"
         done
     } >"$FILTERED_FILELIST"
-    SHARE_PLAN_RULES=${RULES:-"sh|1|0|0|0|0"} SHARE_SYNC_SETTINGS="${SHARESYNC:-$SYNCHRONIZECACHE}|$MARK|${LISTM:-1}|sh"$'\n'
+    SHARE_PLAN_RULES=${RULES:-"sh|1|0|0|0|0"} SHARE_SYNC_SETTINGS="${SHARESYNC:-$SYNCHRONIZECACHE}|$MARK|sh"$'\n'
     decideMoveActions >/dev/null 2>"$T/plan.err"
     check "decideMoveActions wrote nothing on stderr" "" "$(cat "$T/plan.err")"
 }
@@ -246,22 +245,35 @@ content_is /mnt/user0/sh/v/s.txt "a longer file"
 content_is /mnt/user0/sh/v/t.txt y
 check "the record holds the new copies" "$( (line_of sh/v/s.txt; line_of sh/v/t.txt) | LC_ALL=C sort)" "$(LC_ALL=C sort "$SYNC_RECORD")"
 
-begin "with a share's own ctime setting on, a recorded copy of the same size stays as it is" synchronizeCache yes
+begin "with CTIME or ATIME on, a recorded copy of the same size and modification time stays as it is" synchronizeCache yes
 mk cache sh/k.txt
 old sh/k.txt
 copy_of sh/k.txt
 mkdir -p "$T/record"
 line_of sh/k.txt >"$SYNC_RECORD"
-LISTM=0 TIME=$(date -d 2021-01-01 +%s) plan sh/k.txt
+TIME=$(date -d 2021-01-01 +%s) plan sh/k.txt
 actions "keep on primary: sh/k.txt"
 
-begin "with only the global ctime setting on, a share listing mtimes still compares its recorded copy's mtime" synchronizeCache yes
+begin "with CTIME or ATIME on, a file edited before the last sync without a change of size replaces its recorded copy" \
+    synchronizeCache yes
 mk cache sh/k.txt
 old sh/k.txt
 copy_of sh/k.txt
 mkdir -p "$T/record"
 line_of sh/k.txt >"$SYNC_RECORD"
-CTIME=yes TIME=$(date -d 2021-01-01 +%s) plan sh/k.txt
+printf 'y\n' >/mnt/cache/sh/k.txt
+touch -d 2021-06-01 /mnt/cache/sh/k.txt
+TIME=$(date -d 2021-01-01 +%s) plan sh/k.txt
+actions "sync from primary: sh/k.txt"
+run_moves
+content_is /mnt/user0/sh/k.txt y
+
+begin "with ATIME on, a file written since the last sync syncs by its modification time" synchronizeCache yes
+mk cache sh/k.txt
+copy_of sh/k.txt
+mkdir -p "$T/record"
+line_of sh/k.txt >"$SYNC_RECORD"
+TIME=$(date -d 2021-01-01 +%s) plan sh/k.txt
 actions "sync from primary: sh/k.txt"
 
 begin "a folder syncs by date only" synchronizeCache yes
