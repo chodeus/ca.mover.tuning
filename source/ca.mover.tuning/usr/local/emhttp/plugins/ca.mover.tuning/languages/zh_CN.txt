@@ -368,7 +368,7 @@ Youre welcome 😊 Thanks for using=不客气！😊 感谢使用！
 :end
 
 :mover_tune_atime_plug:
-> 使用 <strong>ATIME</strong><em>（访问时间）</em>而不是 <strong>MTIME</strong><em>（修改时间）</em>作为文件时间，用于年龄过滤和移动顺序；即使 **按文件年龄移动** 关闭也生效。
+> 使用 <strong>ATIME</strong><em>（访问时间）</em>而不是 <strong>MTIME</strong><em>（修改时间）</em>作为文件时间，用于年龄过滤和移动顺序；即使 **按文件年龄移动** 关闭也生效。自上次同步后的变化判断取访问时间和修改时间中较晚的一个。
 :end
 
 :mover_tune_sizef_plug:

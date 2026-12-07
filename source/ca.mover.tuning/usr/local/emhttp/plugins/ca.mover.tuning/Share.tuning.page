@@ -313,7 +313,7 @@ _(Use ATIME)_:
 
 :mover_tune_atime_plug:
 
-> Use <strong>ATIME</strong> <em>( access time )</em> instead of <strong>MTIME</strong> <em>( modification time )</em> as the file time for the age filter and the order files move in, also when **Move files based on age** is off.
+> Use <strong>ATIME</strong> <em>( access time )</em> instead of <strong>MTIME</strong> <em>( modification time )</em> as the file time for the age filter and the order files move in, also when **Move files based on age** is off. The last-sync check takes the later of the access and modification times.
 
 :end
 
@@ -569,7 +569,7 @@ _(Use ATIME)_:
 
 :mover_tune_atime_plug:
 
-> Use <strong>ATIME</strong> <em>( access time )</em> instead of <strong>MTIME</strong> <em>( modification time )</em> as the file time for the age filter and the order files move in, also when **Move files based on age** is off.
+> Use <strong>ATIME</strong> <em>( access time )</em> instead of <strong>MTIME</strong> <em>( modification time )</em> as the file time for the age filter and the order files move in, also when **Move files based on age** is off. The last-sync check takes the later of the access and modification times.
 
 :end
 

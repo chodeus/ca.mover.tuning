@@ -370,7 +370,7 @@ Youre welcome 😊 Thanks for using=Gern geschehen 😊 Danke für die Nutzung!
 :end
 
 :mover_tune_atime_plug:
-> <strong>ATIME</strong> (Zugriffszeit) statt <strong>MTIME</strong> (Änderungszeit) als Dateizeit verwenden: für den Altersfilter und die Reihenfolge, in der Dateien verschoben werden, auch wenn **Dateien basierend auf ihrem Alter verschieben** aus ist.
+> <strong>ATIME</strong> (Zugriffszeit) statt <strong>MTIME</strong> (Änderungszeit) als Dateizeit verwenden: für den Altersfilter und die Reihenfolge, in der Dateien verschoben werden, auch wenn **Dateien basierend auf ihrem Alter verschieben** aus ist. Der Abgleich seit der letzten Synchronisation nimmt die spätere von Zugriffs- und Änderungszeit.
 :end
 
 :mover_tune_sizef_plug:

@@ -377,7 +377,7 @@ Youre welcome 😊 Thanks for using=Avec plaisir 😊 Merci pour votre utilisati
 :end
 
 :mover_tune_atime_plug:
-> Utiliser <strong>ATIME</strong> (date d’accès) au lieu de <strong>MTIME</strong> (modification) comme date du fichier pour le filtre d’âge et l’ordre de déplacement, même quand **Déplacer les fichiers selon leur âge** est désactivé.
+> Utiliser <strong>ATIME</strong> (date d’accès) au lieu de <strong>MTIME</strong> (modification) comme date du fichier pour le filtre d’âge et l’ordre de déplacement, même quand **Déplacer les fichiers selon leur âge** est désactivé. Le contrôle depuis la dernière synchronisation prend la plus récente des dates d’accès et de modification.
 :end
 
 :mover_tune_sizef_plug:
