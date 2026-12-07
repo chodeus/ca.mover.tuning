@@ -1936,8 +1936,12 @@ createFilteredFilelist() {
             mvlogger "    Ignored filetypes are using $(bytes_to_human $TOTAL_SKIPPED_FILETYPES_RESERVED_SPACE)"
         fi
 
+        # the list time: the change time (CTIME option, the time find -ctime tests), the access time (ATIME) or the modification time
+        LISTTIME=%T@
+        [ "$CTIME" == "yes" ] && LISTTIME=%C@
+        [ "$ATIME" == "yes" ] && LISTTIME=%A@
         #Add Size to find string and pass to awk to modify some fields
-        FINDSTR="$FINDSTR -printf '%T@|%s|%S|%n|%i|%y|%p|\0'"
+        FINDSTR="$FINDSTR -printf '$LISTTIME|%s|%S|%n|%i|%y|%T@|%p|\0'"
         FINDSTR="$FINDSTR | awk -v RS='\0' -v FS='|' \
         -v SPARSENESS='$SPARSENESS' \
         -v PRIMARYSTORAGENAME='$PRIMARYSTORAGENAME' \
@@ -1953,27 +1957,10 @@ createFilteredFilelist() {
         else
             FINDSTR="$FINDSTR ' {"
         fi
-        # the path is field 7 up to the trailing separator; a name containing a pipe must stay whole
-        FINDSTR="$FINDSTR path = \$7; for (i = 8; i < NF; i++) path = path \"|\" \$i;"
-        # field 9 keeps the modification time, which the sync check reads whatever time field 5 holds
-        FINDSTR="$FINDSTR mtime = \$1;"
+        # the path is field 8 up to the trailing separator; a name containing a pipe must stay whole
+        FINDSTR="$FINDSTR path = \$8; for (i = 9; i < NF; i++) path = path \"|\" \$i;"
         # a line break in a name would split this newline-delimited row into a forged one: the name is skipped
         FINDSTR="$FINDSTR if (path ~ /[\\n\\r]/) { gsub(/[\\n\\r]/, \"?\", path); print \"Skipping a name holding a line break: \" path > \"/dev/stderr\"; next }"
-        # Change time (CTIME option, the time find -ctime tests) or access time (ATIME) comes from stat, which awk runs through
-        # sh: the path goes in single quotes with each embedded quote escaped, never bare
-        STATFMT=""
-        [ "$CTIME" == "yes" ] && STATFMT="%Z"
-        [ "$ATIME" == "yes" ] && STATFMT="%X"
-        if [ -n "$STATFMT" ]; then
-            FINDSTR="$FINDSTR q = path; gsub(/\\047/, \"\\047\\\"\\047\\\"\\047\", q);
-                cmd = \"stat -c$STATFMT \\047\" q \"\\047\";
-                cmd | getline result;
-                close(cmd);
-                sub(/\\n\$/, \"\", result);
-                \$1 = result;
-            "
-        fi
-
         # Get size with du if on zfs mountpoint with compression enabled
         #        if is_zfs_pool "$PRIMARYSTORAGENAME" && [ "$(zfs get compression -Hpo value "$PRIMARYSTORAGENAME/$SHARENAME")" == "on" ]; then
         #            FINDSTR="$FINDSTR q = path; gsub(/\\047/, \"\\047\\\"\\047\\\"\\047\", q);
@@ -1984,7 +1971,8 @@ createFilteredFilelist() {
         #                \$2 = result;
         #            "
         #        fi
-        FINDSTR="$FINDSTR printf \"%s|%s|%s|%s|%d|%d|%d|%d|%d|%d|%d|%s|%s\\n\", PRIMARYSTORAGENAME, SECONDARYSTORAGENAME, SHARENAME, SHAREUSECACHE, \$1, PRIMARYSIZETHRESH, POOLBYTEUSED, \$2, mtime, \$4, \$5, \$6, path}'"
+        # field 5 is the list time, field 9 the modification time: a sync goes by the later of the two, the record by the latter
+        FINDSTR="$FINDSTR printf \"%s|%s|%s|%s|%d|%d|%d|%d|%d|%d|%d|%s|%s\\n\", PRIMARYSTORAGENAME, SECONDARYSTORAGENAME, SHARENAME, SHAREUSECACHE, \$1, PRIMARYSIZETHRESH, POOLBYTEUSED, \$2, \$7, \$4, \$5, \$6, path}'"
 
         # Send FINDSTR to debug
         mvDebuglogger "FINDSTR: $FINDSTR" "[$SHARENAME] share Find Function"
