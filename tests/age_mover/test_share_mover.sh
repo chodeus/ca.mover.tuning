@@ -42,20 +42,6 @@ share() {
     done
 }
 
-# bg <argv0> <command>...: the command in the background under that name, once it has replaced the forked test script, whose
-# path holds "mover" too
-bg() {
-    local a0
-    (exec -a "$1" "${@:2}") &
-    for _ in {1..100}; do
-        read -r -d '' a0 <"/proc/$!/cmdline"
-        [ "$a0" = "$1" ] && return
-        sleep 0.05
-    done
-    echo "bg: $1 did not start" >&2
-    exit 2
-}
-
 # run <exit status> [stderr]: share_mover sh (or $NAME), through with_scripts when WRAP is set, as mover.php starts it; its output
 # without mvlogger's date as the log; stderr must be exactly the given text, nothing by default
 run() {
@@ -480,15 +466,7 @@ next_run() {
     : | list
     run_moves
 }
-# keys <what> <file> [key]...: the record (or its copy on the flash drive, a .gz) holds exactly these keys
-keys() {
-    check "$1 holds ${*:3}" "$(printf '%s\n' "${@:3}")" \
-        "$( { if [[ "$2" == *.gz ]]; then gzip -dc -- "$2"; else cat -- "$2"; fi; } 2>&1 | sed -E 's/^([^|]*[|]){3}//' | LC_ALL=C sort)"
-}
-syslog_is() { check "syslog: ${*:-nothing}" "$( (($#)) && printf '%s\n' "$@")" "$(cat "$T/syslog" 2>/dev/null)"; }
 scripts_ran() { check "scripts run: ${*:-none}" "$( (($#)) && printf '%s\n' "$@")" "$(cat "$T/scripts/ran" 2>/dev/null)"; }
-there() { check "$1 is there" yes "$([ -e "$1" ] && echo yes || echo no)"; }
-gone() { check "$1 is gone" no "$([ -e "$1" ] && echo yes || echo no)"; }
 SCRIPTS_LOG=("Launching before script: $MT_BEFORE_SCRIPT" 'Before script finished with result: OK'
     "Launching after script: $MT_AFTER_SCRIPT" 'After script finished with result: OK')
 NOT_STARTED='The move did not start: it cannot remove %s, and with that file a later Mover Tuning run could remove a file the move puts on the secondary storage. Remove it, then start the move again.'

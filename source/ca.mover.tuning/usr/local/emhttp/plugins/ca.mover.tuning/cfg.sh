@@ -1,6 +1,7 @@
 #!/bin/bash
-# The plugin config's reader and writer, and the pool list, for age_mover, debug_mover, share_mover and the plg's install
-# step. A key matches as the settings pages read it: spaces around it, and a BOM before the first one, do not count.
+# The plugin config's reader and writer, the pool list and the running-mover check, for age_mover, debug_mover,
+# share_mover and the plg's install step. A key matches as the settings pages read it: spaces around it, and a BOM
+# before the first one, do not count.
 
 # trim VAR: VAR loses its outer whitespace, the \r a CRLF line ends in too. In the C locale, so a byte that is not
 # UTF-8 cannot stop the match
@@ -73,3 +74,10 @@ poolNames() {
         printf '%s\n' "${f%.cfg}"
     done
 }
+
+# true while pid $1 is a mover: Unraid 7.4 knows one by a "mover" word in its command line (sbin/mover is_mover_pid)
+# shellcheck disable=SC2009 # pgrep -f would match any mover, not only this pid
+isMoverPid() { [ -n "$1" ] && ps h "$1" | grep -q mover; }
+
+# true while the run whose pid the caller's PIDFILE holds still runs
+moverRunning() { isMoverPid "$(head -n 1 "$PIDFILE" 2>/dev/null | tr -cd '0-9')"; }

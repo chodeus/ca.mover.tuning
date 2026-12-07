@@ -111,9 +111,7 @@ else
     SHARECFG="/boot/config/shares/${SHARENAME}.cfg"
 fi
 
-pid=$(head -n 1 "$PIDFILE" 2>/dev/null | tr -cd '0-9')
-# shellcheck disable=SC2009 # pgrep -f would match any mover, not only this pid
-if [ -n "$pid" ] && ps h "$pid" | grep -q mover; then
+if moverRunning; then
     mvlogger "already running"
     exit 1
 fi
