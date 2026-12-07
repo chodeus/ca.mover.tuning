@@ -2,11 +2,27 @@
 # The age filter of a cache:yes share that synchronizes decides moves only: its younger files stay on the pool and are
 # synchronized, through the real share loop, planner and moves; the list keeps each file's modification time for the sync.
 . "$(dirname "$0")/lib.sh"
+ident_cfg
 
 yes='shareUseCache="yes"\nshareCachePool="cache"'
 prefer='shareUseCache="prefer"\nshareCachePool="cache"'
 # every file of the pool is due to move but for the age filter
 MOVE=(movingThreshold 0 freeingThreshold 0 age yes daysold 5)
+# other_share [key="value"]...: share sh2 on the pool too, with its own settings: these, the global ones otherwise
+other_share() {
+    mkdir -p "$T/shares" "$T/shareOverrideConfig" /mnt/cache/sh2
+    printf 'shareUseCache="yes"\nshareCachePool="cache"\n' >"$T/shares/sh2.cfg"
+    printf '%s\n' 'moverOverride="yes"' "$@" >"$T/shareOverrideConfig/sh2.cfg"
+}
+# a hardlink group of sh and sh2 that stays whole, syncs whole, and leaves lastCacheSync free to advance
+synced_whole() {
+    planned "$yes" "sync from primary|/mnt/cache|/mnt/user0|sh2/b.txt"$'\n'"sync from primary|/mnt/cache|/mnt/user0|sh/a.txt"
+    cache_is sh sh/a.txt sh2 sh2/b.txt
+    links 2 sh/a.txt
+    check "the run does not mark the sync incomplete" 0 "$(cat "$T/syncfailed")"
+    plan_log_lacks 'some of their hardlinks are not in the list'
+    rm -rf "$T/shares/sh2.cfg" "$T/shareOverrideConfig"
+}
 
 begin "a synchronizing share's file younger than the age filter stays on its pool and is synchronized; an older one moves" \
     synchronizeCache yes "${MOVE[@]}"
@@ -15,17 +31,17 @@ touch -d '10 days ago' /mnt/cache/sh/old.txt
 planned "$yes" "move from primary|/mnt/cache|/mnt/user0|sh/old.txt"$'\n'"sync from primary|/mnt/cache|/mnt/user0|sh/new.txt"
 cache_is sh sh/new.txt
 array_is sh sh/new.txt sh/old.txt
-plan_log_has 'Age applied when planning: files younger than 5 days stay on cache and are synced when due'
+plan_log_has 'Age applied when planning: files younger than 5 days stay on cache'
 plan_log_lacks 'Adding Age'
 
-begin "a share that does not synchronize lists only the files older than the age filter" "${MOVE[@]}"
+begin "a share that does not synchronize keeps its file younger than the age filter on its pool, unsynced; an older one moves" "${MOVE[@]}"
 mk cache sh/new.txt sh/old.txt
 touch -d '10 days ago' /mnt/cache/sh/old.txt
-planned "$yes" "move from primary|/mnt/cache|/mnt/user0|sh/old.txt"
+planned "$yes" "move from primary|/mnt/cache|/mnt/user0|sh/old.txt"$'\n'"keep on primary|/mnt/cache|none|sh/new.txt"
 cache_is sh sh/new.txt
 array_is sh sh/old.txt
-plan_log_has 'Age (modification time) 5'
-plan_log_lacks 'Age applied when planning'
+plan_log_has 'Age applied when planning: files younger than 5 days stay on cache'
+plan_log_lacks 'Age (modification time)'
 
 begin "with CTIME, a file of an old modification time but a new change time, as after a rename, stays and is synchronized" \
     synchronizeCache yes ctime yes "${MOVE[@]}"
@@ -50,6 +66,30 @@ ln /mnt/cache/sh/a.txt /mnt/cache/sh/b.txt
 planned "$yes" "sync from primary|/mnt/cache|/mnt/user0|sh/a.txt"$'\n'"sync from primary|/mnt/cache|/mnt/user0|sh/b.txt"
 cache_is sh sh/a.txt sh/b.txt
 links 2 sh/a.txt
+
+begin "a hardlink group younger than the age filter, across a synchronizing share and one that does not synchronize, stays whole" \
+    synchronizeCache yes "${MOVE[@]}"
+other_share 'synchronizeCache="no"'
+mk cache sh/a.txt
+ln /mnt/cache/sh/a.txt /mnt/cache/sh2/b.txt
+synced_whole
+
+begin "a hardlink group of the Move Size or less, across a synchronizing share and one that does not synchronize, stays whole" \
+    synchronizeCache yes movingThreshold 0 freeingThreshold 0 sizef yes sizeinM 1
+other_share 'synchronizeCache="no"'
+mk cache sh/a.txt
+ln /mnt/cache/sh/a.txt /mnt/cache/sh2/b.txt
+synced_whole
+
+begin "a hardlink group younger than the age filter, across two shares of which one has no age filter, stays whole on its pool" \
+    "${MOVE[@]}"
+other_share 'age="no"'
+mk cache sh/a.txt
+ln /mnt/cache/sh/a.txt /mnt/cache/sh2/b.txt
+planned "$yes" "keep on primary|/mnt/cache|none|sh2/b.txt"$'\n'"keep on primary|/mnt/cache|none|sh/a.txt"
+cache_is sh sh/a.txt sh2 sh2/b.txt
+array_is
+rm -rf "$T/shares/sh2.cfg" "$T/shareOverrideConfig"
 
 begin "Rebalance leaves a synchronizing share's younger file on another pool, and moves the older one to the array" \
     rebalanceShares yes synchronizeCache yes "${MOVE[@]}"

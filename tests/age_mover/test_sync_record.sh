@@ -290,7 +290,7 @@ line_of sh/e >"$SYNC_RECORD"
 plan sh/e
 actions "keep on primary: sh/e"
 
-begin "a recorded file dated a day before the last sync is not synced again, whatever the age filter's days" synchronizeCache yes
+begin "a recorded file dated a day before the last sync is not synced again, with an age filter of 5 days" synchronizeCache yes
 mk cache sh/k.txt
 touch -d "@$((MARK - 86400))" /mnt/cache/sh/k.txt
 copy_of sh/k.txt

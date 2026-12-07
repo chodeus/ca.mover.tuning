@@ -1780,10 +1780,10 @@ createFilteredFilelist() {
 
         # Add Age variables to find string
         MOVE_AGE=0
-        if [ "$MOVE_ALL" = "no" ] && [ "$AGE" -ge 1 ] && [ "$SHAREUSECACHE" = "yes" ] && [ "$SYNCHRONIZECACHE" = "yes" ]; then
-            # find would hide younger files from syncing too: the planner keeps them instead
+        if [ "$MOVE_ALL" = "no" ] && [ "$AGE" -ge 1 ] && [ "$SHAREUSECACHE" = "yes" ]; then
+            # find leaving younger files out would hide them from syncing and part a hardlink group across shares: the planner keeps them
             MOVE_AGE=$AGE
-            mvlogger "Age applied when planning: files younger than ${AGE} days stay on $PRIMARYSTORAGENAME and are synced when due"
+            mvlogger "Age applied when planning: files younger than ${AGE} days stay on $PRIMARYSTORAGENAME"
         elif [ "$MOVE_ALL" = "no" ] && [ "$AGE" -ge 1 ]; then
             mvlogger "Adding Age"
             RAGE=$((AGE - 1))
@@ -1806,10 +1806,10 @@ createFilteredFilelist() {
             if [ "$SIZE" -gt 0 ] && [ "$KEEP_PRIMARY" = 1 ]; then
                 mvlogger "Move Size not applied: no file is moved from $PRIMARYSTORAGENAME$([ "$SYNCHRONIZECACHE" = "yes" ] && echo ", so every file is a candidate for syncing")"
                 [ "$REBALANCESHARES" = "yes" ] && [ -n "$UNATTENDEDSTORAGE" ] && mvlogger "=> Nor does it limit rebalancing: files on $UNATTENDEDSTORAGE are rebalanced whatever their size"
-            elif [ "$SIZE" -gt 0 ] && [ "$SHAREUSECACHE" = "yes" ] && [ "$SYNCHRONIZECACHE" = "yes" ]; then
-                # find would hide the smaller files from syncing too, and lastCacheSync would pass them: the planner keeps them instead
+            elif [ "$SIZE" -gt 0 ] && [ "$SHAREUSECACHE" = "yes" ]; then
+                # as with the age: find leaving the smaller files out would hide them from syncing and part a hardlink group
                 MOVE_MIN=$SIZE
-                mvlogger "Move Size applied when planning: files of ${SIZE} MiB or less stay on $PRIMARYSTORAGENAME and are synced when due"
+                mvlogger "Move Size applied when planning: files of ${SIZE} MiB or less stay on $PRIMARYSTORAGENAME"
             elif [ "$SIZE" -gt 0 ]; then
                 mvlogger "Adding Move Size: ${SIZE} MiB"
                 FINDSTR="$FINDSTR -size +${SIZE}M"
