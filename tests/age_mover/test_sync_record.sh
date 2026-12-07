@@ -278,6 +278,15 @@ line_of sh/e >"$SYNC_RECORD"
 plan sh/e
 actions "keep on primary: sh/e"
 
+begin "a recorded file dated a day before the last sync is not synced again, whatever the age filter's days" synchronizeCache yes
+mk cache sh/k.txt
+touch -d "@$((MARK - 86400))" /mnt/cache/sh/k.txt
+copy_of sh/k.txt
+mkdir -p "$T/record"
+line_of sh/k.txt >"$SYNC_RECORD"
+RULES="sh|1|0|5|0|0" plan sh/k.txt
+actions "keep on primary: sh/k.txt"
+
 begin "a file at the sync size limit syncs neither by date nor for want of a copy" synchronizeCache yes
 mk cache sh/big.txt sh/new.txt
 old sh/big.txt
