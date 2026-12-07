@@ -2229,7 +2229,7 @@ syncRecordSave() {
         return
     fi
     rm -f -- "$tmp"
-    mvlogger "Warning: cannot copy the sync record to $(qp "$SYNC_RECORD_FLASH"): a later run tries again; after a restart before then, the files synchronized since its last copy there (all of them, without one) are checked again"
+    mvlogger "Warning: cannot copy the sync record to $(qp "$SYNC_RECORD_FLASH"): a later run tries again; after a restart before then, the files synchronized since its last copy there and missing from it are checked again"
 }
 
 # before a run moves a recorded file, whose record lines it drops: its copy on the flash drive still holds them; false
@@ -2412,7 +2412,7 @@ saveRecord() {
     exec >/dev/null
     [ -e "$SYNC_RECORD" ] || [ -e "$SYNC_RECORD.changes" ] || exit 0
     if ! holdRun; then
-        logger -t move -- "Mover Tuning: the sync record was not copied to the flash drive at the array stop, as a run is in progress: after a restart, the files synchronized since its last copy there (all of them, without one) are checked again"
+        logger -t move -- "Mover Tuning: the sync record was not copied to the flash drive at the array stop, as a run is in progress: after a restart, the files synchronized since its last copy there and missing from it are checked again"
         exit 0
     fi
     if ! syncRecordRead; then
