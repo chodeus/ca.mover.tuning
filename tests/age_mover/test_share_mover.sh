@@ -477,6 +477,7 @@ next_run() {
 scripts_ran() { check "scripts run: ${*:-none}" "$( (($#)) && printf '%s\n' "$@")" "$(cat "$T/scripts/ran" 2>/dev/null)"; }
 SCRIPTS_LOG=("Launching before script: $MT_BEFORE_SCRIPT" 'Before script finished with result: OK'
     "Launching after script: $MT_AFTER_SCRIPT" 'After script finished with result: OK')
+NOT_MOVED="The move did not start: the Mover Tuning run before it, for the shares that synchronize, exited %s"
 NOT_STARTED='The move did not start: it cannot remove %s, and with that file a later Mover Tuning run could remove a file the move puts on the secondary storage. Remove it, then start the move again.'
 ALL=(nopool/sh/z.txt user0/sh/d.txt user0/sh/keep.txt user0/sh/x.txt)
 KEPT=(nopool/sh/z.txt user0/sh/d.txt user0/sh/keep.txt)
@@ -720,6 +721,29 @@ log_has "$PASS"
 cache_is sh2 sh2/c.txt
 content_is /mnt/user0/sh/a.txt changed
 
+synced 'with_scripts, Turbo Mode on: Mover Tuning moving first forces turbo write and puts it back, and so does the per-share Move' yes enableTurbo yes
+WRAP=1 run 0
+log_has 'Forcing turbo write on'
+mdcmd_calls 'set md_write_method 1' 'set md_write_method auto' 'set md_write_method 1' 'set md_write_method auto'
+
+# mover.php's forced move sets the write method around with_scripts: put back after Mover Tuning, Unraid's move would lose it
+synced 'with_scripts on the forced move, Turbo Mode on: Mover Tuning moving first leaves the write method to mover.php' yes enableTurbo yes
+MT_TURBO_FORCED=yes WRAP=1 run 0
+log_has "Not forcing turbo write on: the forced move sets the write method itself, before and after Unraid's move"
+# the per-share Move's own two
+mdcmd_calls 'set md_write_method 1' 'set md_write_method auto'
+array_is sh sh/a.txt sh/d sh/d/b.txt
+
+# as after Unraid's mover stop, which removes the pid file of a run it does not signal, and a run that starts then
+synced 'Mover Tuning moving first, a run takes the pid file meanwhile: that run keeps it' yes movefilesTool move
+move_hook "[ -e $T/other ] || { (exec -a mover sleep 30) >/dev/null 2>&1 & echo \$! >$T/other; cp $T/other /var/run/mover.pid; }"
+"${WS%/*}/age_mover" movesynced >"$T/out" 2>&1
+check 'movesynced exited 0' 0 "$?"
+move_unhook
+check 'the pid file still names the other run' "$(cat "$T/other")" "$(cat /var/run/mover.pid 2>&1)"
+kill "$(cat "$T/other")"
+rm -f "$T/other" /var/run/mover.pid
+
 wrapped 'with_scripts, Synchronize on and nothing on the pool: Mover Tuning moves nothing first, and sends no notice' yes synchronizeCache yes
 mkdir -p /mnt/cache/sh
 WRAP=1 run 0
@@ -743,6 +767,7 @@ log_lacks 'Processing sh share'
 cache_is sh sh/d sh/d/b.txt
 gone "$SOFT"
 scripts_ran before after
+syslog_is "${SCRIPTS_LOG[@]:0:2}" "${NOT_MOVED/\%s/1}" "${SCRIPTS_LOG[@]:2}"
 
 # a pause of with_scripts' own Mover Tuning run follows its rules: a soft stop always wins
 synced 'with_scripts: a pause asked after a soft stop of Mover Tuning moving first is refused' yes
@@ -771,6 +796,7 @@ log_has 'Fatal error: cache not present, or only cache present, and less than 2 
 check 'the run removed the pid file it took' '' "$(ls /var/run/mover.pid 2>/dev/null)"
 cache_is sh sh/a.txt
 scripts_ran before after
+syslog_is "${SCRIPTS_LOG[@]:0:2}" "${NOT_MOVED/\%s/5}" "${SCRIPTS_LOG[@]:2}"
 
 wrapped 'with_scripts, Synchronize on, no share.cfg: Mover Tuning cannot start, so no per-share Move' yes synchronizeCache yes
 rm /boot/config/share.cfg

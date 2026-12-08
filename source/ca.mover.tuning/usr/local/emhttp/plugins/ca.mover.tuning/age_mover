@@ -4602,6 +4602,11 @@ write_method() {
 force_turbo() {
     TURBO_WAS=""
     [ "$ENABLETURBO" = "yes" ] || return 0
+    # mover.php forceMove sets it around with_scripts: setting it back here would undo it for Unraid's move after this run
+    if [ "${MT_TURBO_FORCED:-}" = yes ]; then
+        mvlogger "Not forcing turbo write on: the forced move sets the write method itself, before and after Unraid's move"
+        return 0
+    fi
     if ! TURBO_WAS=$(write_method); then
         mvlogger "Not forcing turbo write on: /var/local/emhttp/var.ini gives no write method (0, 1 or auto) to set back after"
         return 0
@@ -4646,8 +4651,8 @@ restore_turbo() {
 # would undo
 last_restore_turbo() { restore_turbo || TURBO_WAS=""; }
 
-# the run's pid, status, pause and moving files, while the pid file names it
-dropRunFiles() { [ "$(cat "$PIDFILE" 2>/dev/null)" != "$$" ] || rm -f "$PIDFILE" "$MOVER_STATUS" "$PAUSEFILE" "$MOVINGFILE"; }
+# the run's pid, status, pause and moving files, while the pid file names it: run $1, this one when not given
+dropRunFiles() { [ "$(cat "$PIDFILE" 2>/dev/null)" != "${1:-$$}" ] || rm -f "$PIDFILE" "$MOVER_STATUS" "$PAUSEFILE" "$MOVINGFILE"; }
 
 # A run's EXIT trap, at its end, an exit or a signal (not a KILL): the write method put back while that is due, then
 # dropRunFiles
@@ -4842,9 +4847,8 @@ runAfterSteps() {
 closeRun() {
     last_restore_turbo
     mvlogger "Cleaning lock and stop files"
-    for file in $PIDFILE $SOFTSTOPFILE $MOVER_STATUS $PAUSEFILE $MOVINGFILE; do
-        [[ -e "$file" ]] && rm -f "$file"
-    done
+    rm -f "$SOFTSTOPFILE"
+    dropRunFiles
 
     mvDebuglogger "Cleaning lock and stop files completed" "Cleaning lock and stop files END"
 
@@ -5022,7 +5026,7 @@ stop() {
         done
     fi
     # a run started since this one ended owns them now; a run stopped while cleaning datasets has removed its own
-    [ "$(cat $PIDFILE 2>/dev/null)" != "$pid" ] || rm -f $PIDFILE $MOVER_STATUS $PAUSEFILE $MOVINGFILE
+    dropRunFiles "$pid"
     echo "mover: stopped"
     exit
 }

@@ -22,7 +22,12 @@ run_script() {
 run_script Before "${MT_BEFORE_SCRIPT:-}"
 # COMMAND's move leaves a file whose copy is already on the secondary storage: Mover Tuning moves the shares that synchronize
 # first. A run of it that is stopped or cannot start starts no COMMAND
-"${0%/*}/age_mover" movesynced && "$@"
-rc=$?
+if "${0%/*}/age_mover" movesynced; then
+    "$@"
+    rc=$?
+else
+    rc=$?
+    logger -t move "The move did not start: the Mover Tuning run before it, for the shares that synchronize, exited $rc"
+fi
 run_script After "${MT_AFTER_SCRIPT:-}"
 exit "$rc"
