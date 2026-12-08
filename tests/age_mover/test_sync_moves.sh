@@ -227,6 +227,25 @@ planned "$yes" "keep on primary|/mnt/cache|none|sh/a.txt"$'\n'"$sync_n"
 content_is /mnt/user0/sh/a.txt synced
 log_lacks 'Not synchronized'
 
+# each name a failed move leaves looks its copy up in the record: the run reads the record once, as a spy on the real
+# syncRecordIndex counts
+first "moves that leave several synchronized files on the pool read the sync record once" synchronizeCache yes "${KEEP[@]}"
+old_file sh/a.txt synced
+# a day newer, so the Move order (oldest first) puts it second
+old_file sh/b.txt synced && touch -d 2025-06-02 /mnt/cache/sh/b.txt
+planned "$yes" "$sync_a"$'\n'"sync from primary|/mnt/cache|/mnt/user0|sh/b.txt"
+failing_rsync
+rm -f "$T/indexed"
+eval "real_$(declare -f syncRecordIndex)"
+syncRecordIndex() { echo read >>"$T/indexed"; real_syncRecordIndex; }
+again "${MOVE[@]}"
+planned "$yes" "$mv_a"$'\n'"move from primary|/mnt/cache|/mnt/user0|sh/b.txt"
+eval "$(declare -f real_syncRecordIndex | sed '1s/^real_//')"
+rm -f "$T/bin/rsync" && hash -r
+log_has 'Still on the source after the move: "/mnt/cache/sh/b.txt"'
+keys "the record" "$SYNC_RECORD" user0/sh/a.txt user0/sh/b.txt
+check "the times the run read the sync record" 1 "$(wc -l <"$T/indexed" 2>&1)"
+
 conflict="Not moved: something else is already at \"/mnt/user0/sh/a.txt\", not its synchronized copy; move it aside to move \"/mnt/cache/sh/a.txt\""
 # moved_aside_not <what>: the move of a.txt left both files and said so; the run's sync date is not held for it
 moved_aside_not() {

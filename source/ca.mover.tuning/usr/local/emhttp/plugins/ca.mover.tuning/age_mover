@@ -2370,22 +2370,21 @@ syncRecordStale() {
 # name $1 (share/path) of a synchronizing share's move from primary, still on the source after it: the line syncRecordMoving
 # dropped goes back while its copy is still the recorded one, else the landed copy is noted when it is the file as sent ($2)
 syncRecordKept() {
-    local line
     [ "$SYNC_RECORD_OK" = yes ] && syncedOff && nameSyncs "$1" || return 0
-    if line=$(syncRecordHolds "$1"); then
-        syncRecordChange "+$line"
+    if syncRecordHolds "$1"; then
+        syncRecordChange "+$HELD_LINE"
     else
         syncRecordCopyNote "$1" "$2"
     fi
 }
 
-# the record line of name $1 (share/path) when the destination still holds that copy (syncRecordCopyIs), as the record read
-# at the start of the run; fails otherwise
+# whether the destination still holds the copy the record names for name $1 (share/path) (syncRecordCopyIs), as the record
+# read at the start of the run; sets HELD_LINE to that line. Never in $( ): the index would not outlive the subshell
 syncRecordHolds() {
-    local key=${DESTINATION#/mnt/}/$1 line said
+    local key=${DESTINATION#/mnt/}/$1 said
     [ -n "$RECORD_INDEXED" ] || syncRecordIndex
-    line=${RECORD_LINES[$key]}
-    [ -n "$line" ] && syncRecordCopyIs "$DESTINATION/$1" "${line%"|$key"}" "$DESTINATION" && printf '%s\n' "$line"
+    HELD_LINE=${RECORD_LINES[$key]}
+    [ -n "$HELD_LINE" ] && syncRecordCopyIs "$DESTINATION/$1" "${HELD_LINE%"|$key"}" "$DESTINATION"
 }
 
 # fills processTheMoves' RECORD_LINES, each record line by its key, at the run's first lookup: a run merges its changes only
@@ -3193,7 +3192,7 @@ differentTargets() {
 # name in a share that does not synchronize: the move tool deals with what is there, as before
 unrecordedDiffers() {
     local rel kept=()
-    for rel in "${DIFFERS[@]}"; do nameSyncs "$rel" && ! syncRecordHolds "$rel" >/dev/null && kept+=("$rel"); done
+    for rel in "${DIFFERS[@]}"; do nameSyncs "$rel" && ! syncRecordHolds "$rel" && kept+=("$rel"); done
     DIFFERS=("${kept[@]}")
 }
 
@@ -3952,7 +3951,7 @@ processTheMoves() {
     local -A SENT=()
     # the sync record's lines by key, read once (syncRecordIndex)
     local -A RECORD_LINES=()
-    local RECORD_INDEXED=""
+    local RECORD_INDEXED="" HELD_LINE=""
     local -A TEST_GONE=()
     # files a test-mode move or sync would have put on its destination, for a later row
     local -A TEST_THERE=()
