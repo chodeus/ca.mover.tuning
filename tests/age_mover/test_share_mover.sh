@@ -767,7 +767,22 @@ log_lacks 'Processing sh share'
 cache_is sh sh/d sh/d/b.txt
 gone "$SOFT"
 scripts_ran before after
-syslog_is "${SCRIPTS_LOG[@]:0:2}" "${NOT_MOVED/\%s/1}" "${SCRIPTS_LOG[@]:2}"
+syslog_is "${SCRIPTS_LOG[@]:0:2}" "Mover Tuning: the run before Unraid's move was soft stopped" "${NOT_MOVED/\%s/1}" "${SCRIPTS_LOG[@]:2}"
+
+# as Unraid's schedule or the cache watchdog can start one: it takes the pid file before Mover Tuning moving first does
+wrapped 'with_scripts, another move starts during the before script: no Mover Tuning run nor per-share Move, and the syslog says why' yes \
+    synchronizeCache yes
+mk cache sh/a.txt
+printf '#!/bin/bash\necho before >>%q\n(exec -a mover sleep 30) >/dev/null 2>&1 &\necho $! >%q\necho $! >/var/run/mover.pid\n' \
+    "$T/scripts/ran" "$T/other" >"$MT_BEFORE_SCRIPT"
+WRAP=1 run 1
+cache_is sh sh/a.txt
+scripts_ran before after
+syslog_is "${SCRIPTS_LOG[@]:0:2}" "Mover Tuning: another move is running, so the run before Unraid's move did not start" "${NOT_MOVED/\%s/1}" \
+    "${SCRIPTS_LOG[@]:2}"
+kill "$(cat "$T/other")"
+rm -f "$T/other" /var/run/mover.pid
+printf '#!/bin/bash\necho before >>%q\n' "$T/scripts/ran" >"$MT_BEFORE_SCRIPT"
 
 # a pause of with_scripts' own Mover Tuning run follows its rules: a soft stop always wins
 synced 'with_scripts: a pause asked after a soft stop of Mover Tuning moving first is refused' yes

@@ -1274,13 +1274,16 @@ pauseAsked() {
     pauseFor "$$" && [ ! -e "$SOFTSTOPFILE" ]
 }
 
+# whether process $1 is a Mover Tuning run, as moverProgress.php asks of the pid it shows
+isTuningPid() { grep -qs age_mover "/proc/$1/cmdline"; }
+
 # A run the plugin started for Unraid's mover (forced move, Move now without the filters) or the per-share Move: the
 # plugin's with_scripts is its parent. A run Unraid starts itself (Move on Main, its schedule) is never paused, as Mover
 # Tuning stays separate from Unraid's own mover from 7.2.1.
 wrappedRun() {
     local parent
     # with_scripts' own Mover Tuning run (movesynced) pauses as any Mover Tuning run does
-    grep -qs '/ca.mover.tuning/age_mover' "/proc/$1/cmdline" && return 1
+    isTuningPid "$1" && return 1
     parent=$(awk '/^PPid:/ {print $2}' "/proc/$1/status" 2>/dev/null)
     [ -n "$parent" ] && grep -qs '/ca.mover.tuning/with_scripts' "/proc/$parent/cmdline"
 }
@@ -4651,8 +4654,9 @@ restore_turbo() {
 # would undo
 last_restore_turbo() { restore_turbo || TURBO_WAS=""; }
 
-# the run's pid, status, pause and moving files, while the pid file names it: run $1, this one when not given
-dropRunFiles() { [ "$(cat "$PIDFILE" 2>/dev/null)" != "${1:-$$}" ] || rm -f "$PIDFILE" "$MOVER_STATUS" "$PAUSEFILE" "$MOVINGFILE"; }
+# the run's pid, status, pause and moving files, while the pid file names it: run $1 (empty for an empty pid file), this
+# one when not given
+dropRunFiles() { [ "$(cat "$PIDFILE" 2>/dev/null)" != "${1-$$}" ] || rm -f "$PIDFILE" "$MOVER_STATUS" "$PAUSEFILE" "$MOVINGFILE"; }
 
 # A run's EXIT trap, at its end, an exit or a signal (not a KILL): the write method put back while that is due, then
 # dropRunFiles
@@ -4676,6 +4680,8 @@ openRun() {
     # Do not start if already running
     if ! takePidFile; then
         echo "mover: already running"
+        # the syslog says why, as Unraid's move does not start either
+        ! syncedPass || logger -t move -- "Mover Tuning: another move is running, so the run before Unraid's move did not start"
         exit 1
     fi
     # mover.php starts no move while the pid file is there: from here, any end of the run but a KILL removes it
@@ -4909,7 +4915,7 @@ movesynced() {
     closeRun
     [ $((TOTALFILES + TOTALFOLDERS)) -eq 0 ] || reportTotals
     mvlogger "Mover tuning plugin done!"
-    [ -z "$soft" ] || exit 1
+    [ -z "$soft" ] || { logger -t move -- "Mover Tuning: the run before Unraid's move was soft stopped"; exit 1; }
 }
 
 # the run's totals, in the log and as notices
@@ -5038,7 +5044,7 @@ softstop() {
         exit 0
     fi
     # only a Mover Tuning run reads the soft stop file; for any other it would stay behind and block a later pause
-    if ! grep -qs age_mover "/proc/$(cat $PIDFILE)/cmdline"; then
+    if ! isTuningPid "$(cat $PIDFILE)"; then
         echo "mover: only a Mover Tuning run can be soft stopped"
         exit 1
     fi
