@@ -137,7 +137,7 @@ STALEKEPT=0
 DIFFERNAMES=0
 LINKEDFILES=0
 SYNCFAILED=0
-# 1 once a sync row leaves a name unsynchronized: Resynchronize's Run once then stays set for one more run
+# 1 once not_moved counts a sync row as failed: Resynchronize's Run once then stays set for one more run
 NOTSYNCED=0
 # "FILE|KEY" lines, one each time getMoverSettings reads a setting as Run once (or syncRecordPrune uses one up): the end
 # of the run resets only these
@@ -1094,36 +1094,44 @@ getMoverSettings() {
     fi
 }
 
-# resetRunOnceMoverSettings: each RUN_ONCE_READ setting still on Run once (one set during the run waits) back to its default.cfg
-# value (else No), but Resynchronize once after a failed copy (RESYNC_KEPT); the log says what each now reads, or why not
+# resetRunOnceMoverSettings: each RUN_ONCE_READ setting still on Run once back to its default.cfg value (else No), so one set
+# during the run waits for the next, but what resyncKeptOnce keeps; the log says what each now reads, or why not
 resetRunOnceMoverSettings() {
-    local entry config_file key to err now why kept_before
-    kept_before=$(cat "$RESYNC_KEPT" 2>/dev/null)
-    rm -f "$RESYNC_KEPT.new"
+    local entry config_file key to err now
+    resyncKeptOnce
     while IFS= read -r entry; do
-        config_file=${entry%|*} key=${entry##*|} why=""
+        config_file=${entry%|*} key=${entry##*|}
         to=$(cfg_read "$MOVERTUNING_DEFAULT_CFGFILE" "$key")
         to=${to:-no}
         [ "$(cfg_read "$config_file" "$key")" = run-once ] || continue
-        if [ "$key" = resynchronizeCache ] && [ "$NOTSYNCED" = 1 ]; then
-            why=", though a copy failed again: the log names the files"
-            if ! grep -qxF -- "$config_file" <<<"$kept_before"; then
-                # noted first, or a copy that always fails would keep it for good
-                if printf '%s\n' "$config_file" 2>/dev/null >>"$RESYNC_KEPT.new"; then
-                    mvlogger "Left $key on 'run-once' in $config_file: a copy failed in this run, so it runs once more"
-                    continue
-                fi
-                why=", though a copy failed: $(qp "$RESYNC_KEPT.new") cannot be written to keep it for one more run"
-            fi
-        fi
         err=$(cfg_set "$config_file" "$key" "$to" 2>&1)
         now=$(cfg_read "$config_file" "$key")
         if [ "$now" = run-once ]; then
             mvlogger "Could not reset $key from 'run-once' to '$to' in $config_file${err:+ (${err##*: })}, so it runs again next time"
         else
-            mvlogger "Reset $key from 'run-once' to '$now' in $config_file$why"
+            mvlogger "Reset $key from 'run-once' to '$now' in $config_file"
         fi
     done < <(printf '%s' "$RUN_ONCE_READ" | sort -u)
+}
+
+# after a failed copy (NOTSYNCED), Resynchronize still on Run once stays on it for one more run: noted in RESYNC_KEPT and taken
+# out of RUN_ONCE_READ; a second failing run, or one that cannot note it, leaves it to the reset
+resyncKeptOnce() {
+    local config_file kept_before
+    kept_before=$(cat "$RESYNC_KEPT" 2>/dev/null)
+    rm -f "$RESYNC_KEPT.new"
+    while IFS= read -r config_file; do
+        [ "$NOTSYNCED" = 1 ] && [ "$(cfg_read "$config_file" resynchronizeCache)" = run-once ] || continue
+        if grep -qxF -- "$config_file" <<<"$kept_before"; then
+            mvlogger "A copy failed again: resynchronizeCache in $config_file is not kept on 'run-once' a second time; the log names the files"
+        # noted first, or a copy that always fails would keep it for good
+        elif printf '%s\n' "$config_file" 2>/dev/null >>"$RESYNC_KEPT.new"; then
+            RUN_ONCE_READ=$(grep -vxF -- "$config_file|resynchronizeCache" <<<"$RUN_ONCE_READ")
+            mvlogger "Left resynchronizeCache on 'run-once' in $config_file: a copy failed in this run, so it runs once more"
+        else
+            mvlogger "A copy failed, but resynchronizeCache in $config_file cannot be kept on 'run-once' for one more run: $(qp "$RESYNC_KEPT.new") cannot be written"
+        fi
+    done < <(printf '%s' "$RUN_ONCE_READ" | sed -n 's/|resynchronizeCache$//p' | sort -u)
     if ! { [ -s "$RESYNC_KEPT.new" ] && mv -f "$RESYNC_KEPT.new" "$RESYNC_KEPT" 2>/dev/null; }; then
         rm -f "$RESYNC_KEPT" "$RESYNC_KEPT.new"
     fi
@@ -2305,21 +2313,25 @@ syncRecordMerge() {
     rm -f "$changes"
 }
 
-# notes name $1 (share/path) of a verified sync row in the record's changes, its copy on the secondary storage; keys
-# mirror record_key() in decideMoveActions
+# notes name $1 (share/path) of a verified sync row in the record's changes, its copy on the secondary storage
 syncRecordNote() {
-    local key=${DESTINATION#/mnt/}/$1 line
     [ "$SYNC_RECORD_OK" = yes ] && [ "$FILETYPE" = f ] || return 0
     case "$ACTION" in
     "sync from primary" | "sync unrecorded from primary")
         # a copy gone again, or one rsync reported an error for ($2), is left out, so a later run syncs it again
         [ "$2" = 0 ] || return 0
-        line=$(stat -c '%s|%.9Y|%.9Z' "$DESTINATION/$1" 2>/dev/null) || return 0
         # a copy another writer changed since the arrival check is not the sync's: left out, so a later run checks it
-        [ "${line%%.*}" = "$(stat -c '%s|%Y' "$SOURCE/$1" 2>/dev/null)" ] || return 0
-        syncRecordChange "+$line|$key"
+        syncRecordCopyNote "$1" "$(stat -c '%s|%Y' "$SOURCE/$1" 2>/dev/null)"
         ;;
     esac
+}
+
+# notes the copy of name $1 (share/path) on the secondary storage when its size|mtime is $2; keys mirror record_key() in
+# decideMoveActions
+syncRecordCopyNote() {
+    local line
+    line=$(stat -c '%s|%.9Y|%.9Z' -- "$DESTINATION/$1" 2>/dev/null) && [ "${line%%.*}" = "$2" ] || return 0
+    syncRecordChange "+$line|${DESTINATION#/mnt/}/$1"
 }
 
 # appends $1 to the record's changes; a failed write ends this run's recording
@@ -2333,20 +2345,29 @@ syncRecordChange() {
 # before the transfer of move row names $@ (share/path): a stop after it must not leave the moved file's only copy
 # recorded as a synchronized one, so its keys go first, or the record when it cannot note them
 syncRecordMoving() {
-    local rel lines="" from=${SOURCE#/mnt/}
+    local rel lines="" from=${SOURCE#/mnt/} sent=""
+    SENT=()
     [ "$FILETYPE" = f ] && [ "$TESTMODE" != yes ] && [ $# -gt 0 ] || return 0
     # the record names a copy on an array disk, or on /mnt/user, by user0
     [[ ! "$from" =~ ^(disk[0-9]+|user)$ ]] || from=user0
-    for rel; do lines+=$'\n'"-$from/$rel"$'\n'"-${DESTINATION#/mnt/}/$rel"; done
+    ! syncedOff || sent=1
+    for rel; do
+        lines+=$'\n'"-$from/$rel"$'\n'"-${DESTINATION#/mnt/}/$rel"
+        [ -z "$sent" ] || SENT[$rel]=$(stat -c '%s|%Y' -- "$SOURCE/$rel" 2>/dev/null)
+    done
     [ "$SYNC_RECORD_OK" = yes ] && syncRecordChange "${lines#$'\n'}" || syncRecordForget
 }
 
 # name $1 (share/path) of a synchronizing share's move from primary, still on the source after it: the line syncRecordMoving
-# dropped goes back while the copy on the secondary storage is still the recorded one, so a later run syncs onto that copy
+# dropped goes back while its copy is still the recorded one, else the landed copy is noted when it is the file as sent ($2)
 syncRecordKept() {
     local line
-    [ "$SYNC_RECORD_OK" = yes ] && syncedOff && line=$(syncRecordHolds "$1") || return 0
-    syncRecordChange "+$line"
+    [ "$SYNC_RECORD_OK" = yes ] && syncedOff || return 0
+    if line=$(syncRecordHolds "$1"); then
+        syncRecordChange "+$line"
+    else
+        syncRecordCopyNote "$1" "$2"
+    fi
 }
 
 # the record line of name $1 (share/path) when the destination still holds that copy (syncRecordCopyIs), as the record read
@@ -2690,7 +2711,7 @@ decideMoveActions() {
             return r[1] != size || r[2] != $9
         }
         function unrecorded(share, size) { return use_record && may_sync(share, size) && !(record_key() in recorded) }
-        # mirrors the key syncRecordNote writes: secondary storage, then the path below the pool
+        # mirrors the key syncRecordCopyNote writes: secondary storage, then the path below the pool
         function record_key(   p) { p = full_path(); return $2 substr(p, index(substr(p, 6), "/") + 5) }
         # whether the move size or age left to the planner keeps a file of that size and list time where it is (find listed
         # only the larger and older files)
@@ -3242,6 +3263,19 @@ keptForDiffer() {
         listDiffer "Left where it is: $(qp "$SOURCE/$rel") differs from what is already at $(qp "$DESTINATION/$rel"), which the share shows; remove the copy you do not want"
     done
     leftForDiffer PRIMARYCONFLICTFILES "$GONE"
+}
+
+# logs each name in DIFFERS with format $2 (what is in the way: at its place, or on its way there; then its source) and leaves
+# the row, counted in $1
+notReplacing() {
+    local rel at
+    for rel in "${DIFFERS[@]}"; do
+        at=$DESTINATION/$rel
+        ! placeHeld "$rel" || at=$HELD_AT
+        # shellcheck disable=SC2059 # the callers' constant formats
+        listDiffer "$(printf "$2" "$(qp "$at")" "$(qp "$SOURCE/$rel")")"
+    done
+    leftForDiffer "$1" "$GONE"
 }
 
 # runs command $@ with its errors in the mover log: on stderr they reach syslog only when cron pipes them there
@@ -3881,6 +3915,9 @@ processTheMoves() {
     REMAINING_UNATTENDED_FOLDERS=$TOTALUNATTENDEDFOLDERS
     local -A HANDLED_LINKS=()
     local -A GONE_BEFORE=()
+    # a synchronizing share's move: each name's size|mtime on the source as the transfer starts (syncRecordMoving), for
+    # syncRecordKept
+    local -A SENT=()
     local -A TEST_GONE=()
     # files a test-mode move or sync would have put on its destination, for a later row
     local -A TEST_THERE=()
@@ -4060,23 +4097,13 @@ processTheMoves() {
             # synced for want of a recorded copy: something else at a name's place or on its way is not the
             # sync's to replace
             if [ "$ACTION" = "sync unrecorded from primary" ] && differentTargets && [ ${#DIFFERS[@]} -gt 0 ]; then
-                for rel in "${DIFFERS[@]}"; do
-                    at=$DESTINATION/$rel
-                    ! placeHeld "$rel" || at=$HELD_AT
-                    listDiffer "Not synchronized: something else is already at $(qp "$at"); move it aside to synchronize $(qp "$SOURCE/$rel")"
-                done
-                leftForDiffer SYNCCONFLICTFILES "$GONE"
+                notReplacing SYNCCONFLICTFILES 'Not synchronized: something else is already at %s; move it aside to synchronize %s'
                 continue
             fi
             # nor is a synchronizing share's move to replace what is there and is not its synchronized copy; without a readable
             # record every copy is taken for one
             if syncedOff && [ "$SYNC_RECORD_OK" = yes ] && differentTargets && unrecordedDiffers && [ ${#DIFFERS[@]} -gt 0 ]; then
-                for rel in "${DIFFERS[@]}"; do
-                    at=$DESTINATION/$rel
-                    ! placeHeld "$rel" || at=$HELD_AT
-                    listDiffer "Not moved: something else is already at $(qp "$at"), not its synchronized copy; move it aside to move $(qp "$SOURCE/$rel")"
-                done
-                leftForDiffer MOVECONFLICTFILES "$GONE"
+                notReplacing MOVECONFLICTFILES 'Not moved: something else is already at %s, not its synchronized copy; move it aside to move %s'
                 continue
             fi
 
@@ -4241,7 +4268,7 @@ processTheMoves() {
                             reason="Gone from the source before its turn"
                             vanished=$((vanished + 1))
                         else
-                            syncRecordKept "$rel"
+                            syncRecordKept "$rel" "${SENT[$rel]}"
                             said=$(move_tool_said "$SOURCE/$rel" "$rel")
                         fi
                         mvlogger "$reason: $(qp "$SOURCE/$rel")${said:+ ($said)}"

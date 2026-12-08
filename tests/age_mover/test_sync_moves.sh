@@ -30,14 +30,27 @@ first() { begin "$@" && SYNC_RECORD_OK=yes; }
 old_file() { mk cache "$1" && printf '%s\n' "$2" >"/mnt/cache/$1" && touch -d "$OLD" "/mnt/cache/$1"; }
 # record_line <share/path>: its line in the sync record
 record_line() { awk -F'|' -v k="user0/$1" '$4 == k' "$SYNC_RECORD" 2>/dev/null; }
-# failing_rsync [all]: an rsync that copies nothing and exits 11 for a move (--remove-source-files), or for every call
+# failing_rsync [all|other]: an rsync that copies nothing and exits 11 for a move (--remove-source-files), or for every call;
+# other: something else takes a.txt's place on the array first
 failing_rsync() {
-    printf '#!/bin/bash\n[ %q = all ] || case " $* " in *" --remove-source-files "*) ;; *) exec %q "$@" ;; esac\nexit 11\n' \
+    printf '#!/bin/bash\n[ %q = all ] || case " $* " in *" --remove-source-files "*) ;; *) exec %q "$@" ;; esac\n' \
         "${1:-}" "$(PATH=${PATH#"$T/bin:"} command -v rsync)" >"$T/bin/rsync"
+    [ "${1:-}" != other ] || printf 'printf "other\\n" >/mnt/user0/sh/a.txt\n' >>"$T/bin/rsync"
+    printf 'exit 11\n' >>"$T/bin/rsync"
     chmod 755 "$T/bin/rsync"
     hash -r
 }
 setting_is() { check "$1 in the config is $2" "$2" "$(cfg_read "$T/cfg" "$1")"; }
+# landing_rsync [change]: a move's rsync whose copy lands but whose source stays (exit 23), changed after the copy if asked
+# shellcheck disable=SC2016 # expanded by the wrapper
+landing_rsync() {
+    printf '#!/bin/bash\ncase " $* " in *" --remove-source-files "*) ;; *) exec %q "$@" ;; esac\nargs=()\nfor a; do [ "$a" = --remove-source-files ] || args+=("$a"); done\n%q "${args[@]}" || exit\n' \
+        "$(PATH=${PATH#"$T/bin:"} command -v rsync)" "$(PATH=${PATH#"$T/bin:"} command -v rsync)" >"$T/bin/rsync"
+    [ "${1:-}" != change ] || printf 'printf "more\\n" >>/mnt/cache/sh/a.txt && touch -d "5 days ago" /mnt/cache/sh/a.txt\n' >>"$T/bin/rsync"
+    printf 'exit 23\n' >>"$T/bin/rsync"
+    chmod 755 "$T/bin/rsync"
+    hash -r
+}
 
 for edit in no yes; do
     first "Unraid's move: a synchronized file$([ $edit = yes ] && echo ' changed since its sync') leaves the pool, and the array holds the file the share showed" \
@@ -168,6 +181,30 @@ content_is /mnt/user0/sh/a.txt only
 log_lacks 'Left in place'
 counter MOVEDFILES 1
 
+# the mover's own copy, landed while the source stayed, is recorded as sent: the next run moves the file over it
+for change in no yes; do
+    first "a synchronized file whose move's copy landed but whose source stayed$([ $change = yes ] && echo ', changed after the copy,') moves the next run" \
+        synchronizeCache yes "${KEEP[@]}"
+    old_file sh/a.txt synced
+    planned "$yes" "$sync_a"
+    printf 'edited\n' >/mnt/cache/sh/a.txt && touch -d "10 days ago" /mnt/cache/sh/a.txt
+    landing_rsync "$([ $change = yes ] && echo change)"
+    again "${MOVE[@]}"
+    planned "$yes" "$mv_a"
+    log_has 'Still on the source after the move: "/mnt/cache/sh/a.txt"'
+    content_is /mnt/user0/sh/a.txt edited
+    check "the record line of a.txt is the landed copy's" "$(stat -c '%s|%Y' /mnt/user0/sh/a.txt)" \
+        "$(record_line sh/a.txt | cut -d'|' -f1,2 | sed 's/\.[0-9]*$//')"
+    rm -f "$T/bin/rsync" && hash -r
+    again "${MOVE[@]}"
+    planned "$yes" "$mv_a"
+    log_lacks 'Not moved: something else'
+    cache_is sh
+    if [ $change = yes ]; then content_is /mnt/user0/sh/a.txt edited more; else content_is /mnt/user0/sh/a.txt edited; fi
+    counter MOVECONFLICTFILES 0
+    counter MOVEDFILES 1
+done
+
 # a move that fails leaves an unchanged file on the pool: its record line comes back while its copy is still the synced one,
 # so later runs keep the file as synchronized; the run holds lastCacheSync, though n.txt synced
 first "a synchronized file the move leaves on the pool keeps its record line while its copy is still the synced one" \
@@ -197,12 +234,29 @@ moved_aside_not() {
     content_is /mnt/user0/sh/a.txt "$@"
     log_has "$conflict"
     : >"$NOTIFY_LOG"
-    ELAPSED_TIME=' 1 sec' reportTotals >/dev/null
-    check "the notice" 1 "$(grep -cxF 'warning|1 files were not moved: something else is already in their place or on their way on the secondary storage, and is not their synchronized copy. If Mover Tuning logs its actions, its log shows what is in the way, for up to 100 names a run.' "$NOTIFY_LOG")"
+    # Errors only passes a failure alone
+    NOTIFY=errorsOnly ELAPSED_TIME=' 1 sec' reportTotals >/dev/null
+    check "the notice, which Errors only sends" 1 "$(grep -cxF 'warning|1 files were not moved: something else is already in their place or on their way on the secondary storage, and is not their synchronized copy. If Mover Tuning logs its actions, its log shows what is in the way, for up to 100 names a run.' "$NOTIFY_LOG")"
     counter MOVECONFLICTFILES 1
     counter NOTMOVEDFILES 0
     counter SYNCFAILED 0
 }
+
+# what took the copy's place during a move that failed is not the file as sent: unrecorded, so the next run leaves both files
+first "a file that took a synchronized file's place on the array while its move failed is kept the next run" \
+    synchronizeCache yes "${KEEP[@]}"
+old_file sh/a.txt synced
+planned "$yes" "$sync_a"
+failing_rsync other
+again "${MOVE[@]}"
+planned "$yes" "$mv_a"
+log_has 'Still on the source after the move: "/mnt/cache/sh/a.txt"'
+check "the record line of a.txt" "" "$(record_line sh/a.txt)"
+rm -f "$T/bin/rsync" && hash -r
+again "${MOVE[@]}"
+planned "$yes" "$mv_a"
+moved_aside_not other
+
 for tool in rsync move; do
     first "$tool: a move of a synchronized file whose copy was changed by hand leaves both files" synchronizeCache yes \
         movefilesTool "$tool" "${KEEP[@]}"
@@ -258,7 +312,8 @@ again
 planned "$yes" "$sync_a"
 resetRunOnceMoverSettings >/dev/null 2>>"$T/setting.err"
 setting_is resynchronizeCache no
-log_has "Reset resynchronizeCache from 'run-once' to 'no' in $T/cfg, though a copy failed again: the log names the files"
+log_has "A copy failed again: resynchronizeCache in $T/cfg is not kept on 'run-once' a second time; the log names the files"
+log_has "Reset resynchronizeCache from 'run-once' to 'no' in $T/cfg"
 gone "$RESYNC_KEPT"
 
 first "a run kept for one more after a failed copy, whose copies then succeed, resets Resynchronize" synchronizeCache yes \
@@ -285,7 +340,20 @@ failing_rsync all
 planned "$yes" "$sync_a"
 RESYNC_KEPT=$T/none/resync.kept resetRunOnceMoverSettings >/dev/null 2>>"$T/setting.err"
 setting_is resynchronizeCache no
-log_has "Reset resynchronizeCache from 'run-once' to 'no' in $T/cfg, though a copy failed: \"$T/none/resync.kept.new\" cannot be written to keep it for one more run"
+log_has "A copy failed, but resynchronizeCache in $T/cfg cannot be kept on 'run-once' for one more run: \"$T/none/resync.kept.new\" cannot be written"
+log_has "Reset resynchronizeCache from 'run-once' to 'no' in $T/cfg"
+
+first "a Resynchronize set to Yes during a run whose copy failed stays Yes, and the run notes nothing" synchronizeCache yes \
+    resynchronizeCache run-once "${KEEP[@]}"
+old_file sh/a.txt synced
+failing_rsync all
+planned "$yes" "$sync_a"
+counter NOTSYNCED 1
+cfg_set "$T/cfg" resynchronizeCache yes
+resetRunOnceMoverSettings >/dev/null 2>>"$T/setting.err"
+setting_is resynchronizeCache yes
+log_lacks "Left resynchronizeCache"
+gone "$RESYNC_KEPT"
 
 first "a run whose only failure is a move from primary resets Resynchronize from Run once" \
     synchronizeCache yes resynchronizeCache run-once "${MOVE[@]}"
