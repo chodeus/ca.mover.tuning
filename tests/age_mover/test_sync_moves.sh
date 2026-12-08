@@ -266,7 +266,12 @@ for tool in rsync move; do
     again "${MOVE[@]}"
     planned "$yes" "$mv_a"
     moved_aside_not synced "by hand"
-    keys "the record" "$SYNC_RECORD" user0/sh/a.txt
+    # the record no longer names a copy there: kept on the pool, the file is copied once that one is moved aside
+    keys "the record" "$SYNC_RECORD"
+    mv /mnt/user0/sh/a.txt /mnt/user0/sh/a.txt.aside
+    again "${KEEP[@]}"
+    planned "$yes" "sync unrecorded from primary|/mnt/cache|/mnt/user0|sh/a.txt"
+    content_is /mnt/user0/sh/a.txt synced
 
     first "$tool: a move of a file whose sync left something else in its place leaves both files" synchronizeCache yes \
         movefilesTool "$tool" "${KEEP[@]}"
@@ -281,6 +286,17 @@ for tool in rsync move; do
     planned "$yes" "$mv_a"
     moved_aside_not array
 done
+
+first "test mode: a move of a synchronized file whose copy was changed by hand leaves the record as it is" synchronizeCache yes \
+    "${KEEP[@]}"
+old_file sh/a.txt synced
+planned "$yes" "$sync_a"
+printf 'by hand\n' >>/mnt/user0/sh/a.txt
+again "${MOVE[@]}" testmode yes
+planned "$yes" "$mv_a"
+log_has "$conflict"
+keys "the record" "$SYNC_RECORD" user0/sh/a.txt
+check "the record's changes" "" "$(cat "$SYNC_RECORD.changes" 2>/dev/null)"
 
 # group <first share> <second share>: sh/h/a.txt and sh2/k/b.txt, one file, with their rows in that order; sh synchronizes,
 # sh2 does not
