@@ -2374,8 +2374,19 @@ syncRecordKept() {
 # at the start of the run; fails otherwise
 syncRecordHolds() {
     local key=${DESTINATION#/mnt/}/$1 line said
-    line=$(KEY=$key awk -v RECORD_KEY="$SYNC_RECORD_KEY" '{ k = $0; sub(RECORD_KEY, "", k) } k == ENVIRON["KEY"] { print; exit }' "$SYNC_RECORD" 2>/dev/null)
+    [ -n "$RECORD_INDEXED" ] || syncRecordIndex
+    line=${RECORD_LINES[$key]}
     [ -n "$line" ] && syncRecordCopyIs "$DESTINATION/$1" "${line%"|$key"}" "$DESTINATION" && printf '%s\n' "$line"
+}
+
+# fills processTheMoves' RECORD_LINES, each record line by its key, at the run's first lookup: a run merges its changes only
+# at its end, and stops lookups (SYNC_RECORD_OK) when it removes the record
+syncRecordIndex() {
+    local line
+    RECORD_INDEXED=1
+    while IFS= read -r line; do
+        [[ "$line" =~ $SYNC_RECORD_KEY(.+)$ ]] && RECORD_LINES[${BASH_REMATCH[2]}]=$line
+    done 2>/dev/null <"$SYNC_RECORD"
 }
 
 # removes the record and its changes: 0 when it did, 1 when they stay, 2 when there are none a run reads
@@ -3918,6 +3929,9 @@ processTheMoves() {
     # a synchronizing share's move: each name's size|mtime on the source as the transfer starts (syncRecordMoving), for
     # syncRecordKept
     local -A SENT=()
+    # the sync record's lines by key, read once (syncRecordIndex)
+    local -A RECORD_LINES=()
+    local RECORD_INDEXED=""
     local -A TEST_GONE=()
     # files a test-mode move or sync would have put on its destination, for a later row
     local -A TEST_THERE=()
