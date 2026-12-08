@@ -1,9 +1,9 @@
 #!/bin/bash
-# with_scripts COMMAND [ARG...]: the before script, COMMAND, then the after script, as age_mover runs them around its own runs.
-# mover.php passes the scripts in MT_BEFORE_SCRIPT and MT_AFTER_SCRIPT; the after script runs also when COMMAND fails or is stopped.
+# with_scripts COMMAND [ARG...]: the before script, age_mover movesynced, COMMAND, then the after script. mover.php passes the
+# scripts in MT_BEFORE_SCRIPT and MT_AFTER_SCRIPT; the after script has its turn whenever the before script had one.
 [ "$#" -gt 0 ] || exit 2
 # COMMAND runs Unraid's move, which leaves the sync record as it is: the files it could put back go first (see
-# forgetRecord), and while they cannot, or another move runs, none of the three runs
+# forgetRecord), and while they cannot, or another move runs, nothing below runs
 "${0%/*}/age_mover" forgetrecord || exit 1
 
 run_script() {
@@ -20,7 +20,9 @@ run_script() {
 }
 
 run_script Before "${MT_BEFORE_SCRIPT:-}"
-"$@"
+# COMMAND's move leaves a file whose copy is already on the secondary storage: Mover Tuning moves the shares that synchronize
+# first. A run of it that is stopped or cannot start starts no COMMAND
+"${0%/*}/age_mover" movesynced && "$@"
 rc=$?
 run_script After "${MT_AFTER_SCRIPT:-}"
 exit "$rc"
