@@ -365,6 +365,22 @@ check "the record line of sh/h/a.txt is the landed copy's" "$(stat -c '%s|%Y' /m
     "$(record_line sh/h/a.txt | cut -d'|' -f1,2 | sed 's/\.[0-9]*$//')"
 check "the record line of sh2/k/b.txt" "" "$(record_line sh2/k/b.txt)"
 
+first "a move left for something else at its place, whose record line cannot be dropped, removes the record" movefilesTool rsync
+mk cache sh/a.txt
+mk user0 sh/a.txt && printf 'by hand\n' >/mnt/user0/sh/a.txt
+row 'move from primary' f sh/a.txt | list
+SHARE_SYNC_SETTINGS="yes|0|sh"$'\n'
+syncRecordLoad >/dev/null
+printf '%s\n' '2|1.0|1.0|user0/sh/a.txt' >"$SYNC_RECORD"
+# a link to nowhere where the changes file goes
+ln -s "$T/nowhere/changes" "$SYNC_RECORD.changes"
+run_moves
+log_has 'Not moved: something else is already at "/mnt/user0/sh/a.txt", not its synchronized copy; move it aside to move "/mnt/cache/sh/a.txt"'
+log_has "Warning: the sync record \"$SYNC_RECORD\" cannot note this run's moves: it is removed, and the next run starts as after a restart"
+check "no record" no "$([ -e "$SYNC_RECORD" ] && echo yes || echo no)"
+content_is /mnt/user0/sh/a.txt "by hand"
+counter MOVECONFLICTFILES 1
+
 first "with a sync record it cannot read, a move replaces what is in its place, as it cannot tell its copy" synchronizeCache yes \
     "${KEEP[@]}"
 old_file sh/a.txt synced

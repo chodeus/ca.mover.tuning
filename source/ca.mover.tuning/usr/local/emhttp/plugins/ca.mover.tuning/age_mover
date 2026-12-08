@@ -2359,12 +2359,12 @@ syncRecordMoving() {
 }
 
 # names $@ (share/path) of a move left for something else at their place: their record lines name a copy no longer there,
-# so they go, and a later run copies or moves each file once that place is cleared
+# so they go, or the record when it cannot note that, and a later run copies or moves each file once that place is cleared
 syncRecordStale() {
     local rel lines=""
     [ "$TESTMODE" != yes ] || return 0
     for rel; do lines+=$'\n'"-${DESTINATION#/mnt/}/$rel"; done
-    syncRecordChange "${lines#$'\n'}"
+    syncRecordChange "${lines#$'\n'}" || syncRecordForget
 }
 
 # name $1 (share/path) of a synchronizing share's move from primary, still on the source after it: the line syncRecordMoving
