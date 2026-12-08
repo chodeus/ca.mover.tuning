@@ -282,6 +282,54 @@ for tool in rsync move; do
     moved_aside_not array
 done
 
+# group <first share> <second share>: sh/h/a.txt and sh2/k/b.txt, one file, with their rows in that order; sh synchronizes,
+# sh2 does not
+group() {
+    mk cache sh/h/a.txt
+    mkdir -p /mnt/cache/sh2/k && ln /mnt/cache/sh/h/a.txt /mnt/cache/sh2/k/b.txt
+    local -A at=([sh]=sh/h/a.txt [sh2]=sh2/k/b.txt)
+    { row 'move from primary' f "${at[$1]}"; row 'move from primary' f "${at[$2]}"; } | list
+    SHARE_SYNC_SETTINGS="yes|0|sh"$'\n'"no|0|sh2"$'\n'
+    # the record and its folder, as the planner leaves them
+    syncRecordLoad >/dev/null
+}
+
+for tool in rsync move; do
+    first "$tool: a hardlink group led by a name in a share that does not synchronize stays when something else is at the place of its name in one that does" \
+        movefilesTool "$tool"
+    group sh2 sh
+    mk user0 sh/h/a.txt && printf 'by hand\n' >/mnt/user0/sh/h/a.txt
+    run_moves
+    log_has 'Not moved: something else is already at "/mnt/user0/sh/h/a.txt", not its synchronized copy; move it aside to move "/mnt/cache/sh/h/a.txt"'
+    cache_is sh sh/h sh/h/a.txt sh2 sh2/k sh2/k/b.txt
+    content_is /mnt/user0/sh/h/a.txt "by hand"
+    counter MOVECONFLICTFILES 2
+    counter MOVEDFILES 0
+done
+
+first "rsync: a hardlink group led by a name in a share that synchronizes replaces what is at the place of its name in one that does not" \
+    movefilesTool rsync
+group sh sh2
+mk user0 sh2/k/b.txt && printf 'other\n' >/mnt/user0/sh2/k/b.txt
+run_moves
+log_lacks 'Not moved'
+cache_is sh sh/h sh2 sh2/k
+content_is /mnt/user0/sh2/k/b.txt x
+links 2 sh2/k/b.txt
+counter MOVEDFILES 2
+
+first "a hardlink group led by a name in a share that does not synchronize, whose copies landed but whose sources stayed, holds the last sync date and records the copy of its name in one that does" \
+    movefilesTool rsync
+group sh2 sh
+landing_rsync
+run_moves
+rm -f "$T/bin/rsync" && hash -r
+log_has 'Still on the source after the move: "/mnt/cache/sh/h/a.txt"'
+counter SYNCFAILED 1
+check "the record line of sh/h/a.txt is the landed copy's" "$(stat -c '%s|%Y' /mnt/user0/sh/h/a.txt)" \
+    "$(record_line sh/h/a.txt | cut -d'|' -f1,2 | sed 's/\.[0-9]*$//')"
+check "the record line of sh2/k/b.txt" "" "$(record_line sh2/k/b.txt)"
+
 first "with a sync record it cannot read, a move replaces what is in its place, as it cannot tell its copy" synchronizeCache yes \
     "${KEEP[@]}"
 old_file sh/a.txt synced

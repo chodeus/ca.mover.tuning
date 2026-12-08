@@ -2362,7 +2362,7 @@ syncRecordMoving() {
 # dropped goes back while its copy is still the recorded one, else the landed copy is noted when it is the file as sent ($2)
 syncRecordKept() {
     local line
-    [ "$SYNC_RECORD_OK" = yes ] && syncedOff || return 0
+    [ "$SYNC_RECORD_OK" = yes ] && syncedOff && nameSyncs "$1" || return 0
     if line=$(syncRecordHolds "$1"); then
         syncRecordChange "+$line"
     else
@@ -3180,10 +3180,11 @@ differentTargets() {
     done
 }
 
-# drops from DIFFERS each name whose place holds its synchronized copy (syncRecordHolds), which its move replaces
+# drops from DIFFERS each name whose place holds its synchronized copy (syncRecordHolds), which its move replaces, and each
+# name in a share that does not synchronize: the move tool deals with what is there, as before
 unrecordedDiffers() {
     local rel kept=()
-    for rel in "${DIFFERS[@]}"; do syncRecordHolds "$rel" >/dev/null || kept+=("$rel"); done
+    for rel in "${DIFFERS[@]}"; do nameSyncs "$rel" && ! syncRecordHolds "$rel" >/dev/null && kept+=("$rel"); done
     DIFFERS=("${kept[@]}")
 }
 
@@ -3229,12 +3230,23 @@ anyThere() {
     return "$there"
 }
 
-# a move from primary of a share that synchronizes, left on the primary, holds lastCacheSync: its file was not synced either
-moveLeftHoldsMark() { [ "$ACTION" != "move from primary" ] || ! shareSyncs "$SHARENAME" || SYNCFAILED=1; }
+# a move from primary with a name in a share that synchronizes, left on the primary, holds lastCacheSync: its file was not
+# synced either
+moveLeftHoldsMark() { [ "$ACTION" != "move from primary" ] || ! rowSyncs || SYNCFAILED=1; }
 
-# a file row off the primary pool of a share that synchronizes: the move replaces a name's synchronized copy on the
-# secondary storage with the file the share shows
-syncedOff() { [ "$ACTION" = "move from primary" ] && [ "$FILETYPE" = f ] && shareSyncs "$SHARENAME"; }
+# a file row off the primary pool with a name in a share that synchronizes: the move replaces a name's synchronized copy on
+# the secondary storage with the file the share shows
+syncedOff() { [ "$ACTION" = "move from primary" ] && [ "$FILETYPE" = f ] && rowSyncs; }
+
+# whether a name of the row is in a share that synchronizes: a hardlink group's names can be in several shares
+rowSyncs() {
+    local f
+    for f in "${SYNCED_FILES_ARR[@]}"; do nameSyncs "${f#"$SOURCE/./"}" && return 0; done
+    return 1
+}
+
+# whether the share of name $1 (share/path) synchronizes
+nameSyncs() { shareSyncs "${1%%/*}"; }
 
 # whether share $1 synchronizes, as the share loop read it (SHARE_SYNC_SETTINGS) for share_sync in decideMoveActions, else as
 # the global settings decideMoveActions restored
