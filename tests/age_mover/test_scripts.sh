@@ -291,7 +291,7 @@ stop_out() { check "the plugin's stop said" "$(printf '%s\n' "$@")" "$(cat "$T/s
 WAITED=('mover: waiting for the run to end' 'mover: stopped')
 
 # as with_scripts' own trap notes a stop that comes just before a step's traps are set
-cleared "runStoppable with a stop already noted: its command ends as it starts, and the caller's traps come back" yes
+cleared "runStoppable with a stop already noted: no command starts, and the caller's traps come back" yes
 (
     . "$PLUGIN/cfg.sh"
     trap 'echo caller' TERM
@@ -302,6 +302,12 @@ cleared "runStoppable with a stop already noted: its command ends as it starts, 
     trap -p HUP INT TERM
 ) >"$T/out" 2>&1
 check 'the stop, the result, within 10 s, then the traps' "$(printf '%s\n' 'TERM 143 1' "trap -- 'echo caller' SIGTERM")" "$(cat "$T/out")"
+# TERM ignored from bash's start: a command that started would outlive the stop
+rm -f "$T/started"
+# shellcheck disable=SC2016 # bash -c expands its own
+(trap '' TERM && exec bash -c '. "$1" && STOPPED=TERM && runStoppable touch "$2"; echo "$STEP_RC"' _ "$PLUGIN/cfg.sh" "$T/started") >"$T/out" 2>&1
+check 'with TERM ignored, the result' 143 "$(cat "$T/out")"
+gone "$T/started"
 
 cleared "with_scripts: the plugin's stop during its before script ends it and its command; no move starts, the after script runs, and the stop waits for it" yes \
     synchronizeCache yes
@@ -423,6 +429,28 @@ stop_out "${WAITED[@]}"
 ran 'before ' 'after '
 syslog_is "${SCRIPTS_LOG[@]:0:2}" 'The move exited 3' "${SCRIPTS_LOG[@]:2}"
 gone "$HOLD"
+
+# the logger's hook: the plugin's stop as with_scripts logs the before script's launch
+sed -i "s|The move exited 3|${SCRIPTS_LOG[0]}|" "$T/bin/logger"
+cleared "with_scripts: the plugin's stop as the before script is launched: it does not start, no move starts, and the after script runs" yes
+with_scripts 143
+stopped
+stop_out "${WAITED[@]}"
+ran 'after '
+syslog_is "${SCRIPTS_LOG[0]}" 'Before script did not start: it was stopped' 'Mover Tuning: the move did not start: it was stopped' \
+    "${SCRIPTS_LOG[@]:2}"
+gone "$HOLD"
+
+# the logger's hook: the plugin's stop as with_scripts logs the after script's launch, which it then runs to its end
+sed -i "s|${SCRIPTS_LOG[0]}|${SCRIPTS_LOG[2]}|" "$T/bin/logger"
+cleared "with_scripts: the plugin's stop as the after script is launched: it runs to its end" yes
+script after 'sleep 1'
+with_scripts 143
+stopped
+stop_out "${WAITED[@]}"
+ran 'before ' 'after '
+syslog_is "${SCRIPTS_LOG[@]}"
+gone "$HOLD"
 plain_logger
 
 # dirname is the stand-in's hook: its first call once $T/hook is there runs it, and age_mover calls it as it loads
@@ -441,6 +469,16 @@ stop_out 'mover: stopped'
 ran
 cache_is sh sh/a.txt sh/b.txt
 syslog_is
+gone "$HOLD"
+
+cleared "with_scripts: a soft stop as age_mover forgetrecord loads, before the before script's turn: no before script and no move, and the after script runs" yes
+printf 'bash %q softstop >%q 2>&1\n' "$AM" "$T/stop.out" >"$T/hook"
+with_scripts 1
+stop_out 'Soft Stop Requested'
+ran 'after '
+cache_is sh sh/a.txt sh/b.txt
+syslog_is 'Mover Tuning: the move did not start: a soft stop was asked' "${SCRIPTS_LOG[@]:2}"
+gone "$SOFT"
 gone "$HOLD"
 
 # the before script arms the hook, which age_mover movesynced then runs as it loads
@@ -511,5 +549,6 @@ kill $!
 wait $! 2>/dev/null
 
 rm -rf "${ROOTS[@]}" /boot/config /var/local/emhttp /usr/local/emhttp/state /etc/unraid-version "$PIDF" "$PIDF.lock" "$HOLD" "$SOFT" "$T/scripts" \
-    "$T/bin/logger" "$T/bin/rsync" "$T/logs" "$T/stop.out" "$T/start.out" "$T/start.rc" "$T/before.pid" "$T/child.pid" "$T/move.pid" "$T/terms"
+    "$T/bin/logger" "$T/bin/rsync" "$T/logs" "$T/stop.out" "$T/start.out" "$T/start.rc" "$T/before.pid" "$T/child.pid" "$T/move.pid" "$T/terms" \
+    "$T/started"
 finish

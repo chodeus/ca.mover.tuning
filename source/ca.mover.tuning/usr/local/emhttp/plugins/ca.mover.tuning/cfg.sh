@@ -92,7 +92,7 @@ SCRIPTS_PIDFILE=/var/run/mover.with_scripts.pid
 # shellcheck disable=SC2034 # read by age_mover, debug_mover and with_scripts
 SOFTSTOPFILE="/var/run/moversoft.stop"
 
-# prints the pid of the with_scripts that holds the moves, unless that is this process's parent; false when none does
+# prints the pid of the with_scripts that holds the moves, unless that is this process's parent; false otherwise
 scriptsHolder() {
     local pid
     pid=$(head -n 1 "$SCRIPTS_PIDFILE" 2>/dev/null | tr -cd '0-9')
@@ -129,22 +129,37 @@ killtree() {
     [ "$pid" -ne $$ ] && kill -TERM "$pid" 2>/dev/null && kill -CONT "$pid" 2>/dev/null
 }
 
-# runStoppable CMD [ARG...]: CMD in its own session, ended with what it started (killtree) by a HUP, INT or TERM, or one
-# already in STOPPED, which then names it; STEP_RC is CMD's result, STEP_LEFT set if they outlived a minute's wait
+# putTrapsBack TRAPS: the HUP, INT and TERM traps `trap -p` printed, each set straight over the one in place, so no stop
+# finds none
+putTrapsBack() {
+    local s
+    eval "$1"
+    for s in HUP INT TERM; do [[ $'\n'$1$'\n' == *" SIG$s"$'\n'* ]] || trap - "$s"; done
+}
+
+# runStoppable CMD [ARG...]: CMD in its own session, ended with what it started (killtree) by a HUP, INT or TERM, which
+# STOPPED then names; one already there starts no CMD. STEP_RC is CMD's result, STEP_LEFT set if they outlived a minute
 # shellcheck disable=SC2034 # STOPPED, STEP_RC and STEP_LEFT are the caller's
 runStoppable() {
-    local pid="" own sid left traps s
+    local pid="" own sid left traps
     traps=$(trap -p HUP INT TERM)
     trap 'STOPPED=HUP; [ -z "$pid" ] || killtree "$pid"' HUP
     trap 'STOPPED=INT; [ -z "$pid" ] || killtree "$pid"' INT
     trap 'STOPPED=TERM; [ -z "$pid" ] || killtree "$pid"' TERM
+    STEP_LEFT=""
+    # a stop the caller's own trap noted: STEP_RC as if it had ended CMD
+    if [ -n "${STOPPED-}" ]; then
+        STEP_RC=$((128 + $(kill -l "$STOPPED")))
+        putTrapsBack "$traps"
+        return
+    fi
     setsid -- "$@" &
     pid=$!
-    # a stop before these traps (the caller's own trap noted it) or as CMD started found no pid yet
-    [ -z "${STOPPED-}" ] || killtree "$pid"
+    # a stop as CMD started found no pid yet
+    [ -z "$STOPPED" ] || killtree "$pid"
     wait "$pid"
-    STEP_RC=$? STEP_LEFT=""
-    if [ -n "${STOPPED-}" ]; then
+    STEP_RC=$?
+    if [ -n "$STOPPED" ]; then
         # a stop's trap cuts a wait short: wait out CMD, then ask bash for its own result
         while kill -0 "$pid" 2>/dev/null; do wait "$pid"; done
         wait "$pid"
@@ -161,7 +176,5 @@ runStoppable() {
     fi
     # CMD's pid is free again: a stop from here is only noted
     pid=""
-    # the caller's own traps back, each straight from this one's, so no stop finds none
-    eval "$traps"
-    for s in HUP INT TERM; do [[ $'\n'$traps$'\n' == *" SIG$s"$'\n'* ]] || trap - "$s"; done
+    putTrapsBack "$traps"
 }

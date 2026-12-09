@@ -4,7 +4,8 @@
 [ "$#" -gt 0 ] || exit 2
 # shellcheck source=cfg.sh source-path=SCRIPTDIR
 . "${0%/*}/cfg.sh" || exit 1
-# age_mover stop signals this process: the step in hand ends, no move starts, the after script still runs
+# age_mover stop signals this process: the step in hand ends, no move starts, and the after script runs from the before
+# script's turn on
 STOPPED=""
 trap 'STOPPED=HUP' HUP
 trap 'STOPPED=INT' INT
@@ -35,6 +36,11 @@ run_script() {
     [ -n "$script" ] || return 0
     if [ -f "$script" ] && [ -x "$script" ]; then
         logger -t move "Launching ${name,} script: $script"
+        # a stop that came meanwhile starts no script
+        if [ -n "$STOPPED" ]; then
+            logger -t move "$name script did not start: it was stopped"
+            return
+        fi
         step "$script"
         logger -t move "$name script finished with result: $([ "$STEP_RC" = 0 ] && echo "OK" || echo "$STEP_RC")"
     else
@@ -73,7 +79,8 @@ moves() {
     return "$STEP_RC"
 }
 
-run_script Before "${MT_BEFORE_SCRIPT:-}"
+# as age_mover's runBeforeScript: no before script once a soft stop has come, though the after script has its turn
+[ -e "$SOFTSTOPFILE" ] || run_script Before "${MT_BEFORE_SCRIPT:-}"
 moves "$@"
 rc=$?
 # the after script runs after a stop too: a stop from here until it starts is only noted, one during it ends it
