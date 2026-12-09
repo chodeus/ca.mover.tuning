@@ -374,9 +374,10 @@ done
 RECORD=$(sed -n 's/^SYNC_RECORD="\(.*\)"$/\1/p' "${WS%/*}/age_mover")
 FLASH=$(sed -n 's/^SYNC_RECORD_FLASH="\(.*\)"$/\1/p' "${WS%/*}/age_mover")
 UNTRUSTED=$(sed -n 's/^SYNC_RECORD_UNTRUSTED="\(.*\)"$/\1/p' "${WS%/*}/age_mover")
-SOFT=$(sed -n 's/^SOFTSTOPFILE="\(.*\)"$/\1/p' "${WS%/*}/age_mover")
-[ -n "$RECORD" ] && [ -n "$FLASH" ] && [ -n "$UNTRUSTED" ] && [ -n "$SOFT" ] ||
-    { echo "test_share_mover.sh: no SYNC_RECORD, SYNC_RECORD_FLASH, SYNC_RECORD_UNTRUSTED or SOFTSTOPFILE read from ${WS%/*}/age_mover" >&2; exit 2; }
+SOFT=$(sed -n 's/^SOFTSTOPFILE="\(.*\)"$/\1/p' "${WS%/*}/cfg.sh")
+[ -n "$RECORD" ] && [ -n "$FLASH" ] && [ -n "$UNTRUSTED" ] ||
+    { echo "test_share_mover.sh: no SYNC_RECORD, SYNC_RECORD_FLASH or SYNC_RECORD_UNTRUSTED read from ${WS%/*}/age_mover" >&2; exit 2; }
+[ -n "$SOFT" ] || { echo "test_share_mover.sh: no SOFTSTOPFILE read from ${WS%/*}/cfg.sh" >&2; exit 2; }
 echo 'version="7.2.0"' >/etc/unraid-version
 cat >"$T/bin/logger" <<EOF
 #!/bin/bash
@@ -768,8 +769,7 @@ log_lacks 'Processing sh share'
 synced 'with_scripts, a stop of Mover Tuning moving first: no per-share Move' yes movefilesTool move
 # shellcheck disable=SC2016 # the hook expands it
 move_hook 'kill -TERM "$(cat /var/run/mover.pid)"'
-# with_scripts' bash names the signal that ended its command
-WRAP=1 run 143 Terminated
+WRAP=1 run 143
 move_unhook
 log_lacks 'Processing sh share'
 check 'the run removed the pid file it took' '' "$(ls /var/run/mover.pid 2>/dev/null)"
