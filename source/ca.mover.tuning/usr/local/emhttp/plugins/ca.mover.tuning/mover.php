@@ -282,8 +282,8 @@ function startMover()
         }
     }
 
-    // a stop of with_scripts' chain or of a Mover Tuning run goes to age_mover whatever Move now starts: Unraid's stop
-    // knows no hold, and does not wait for a run's after script
+    // a stop of with_scripts' chain or of a Mover Tuning run goes to age_mover whatever Move now starts: Unraid's stop knows
+    // no hold, and drops a Mover Tuning run's pid file while it runs (7.4.1's never signals it; mover.old's waits 2 s)
     $tuningStop = $options === "stop" && (mt_scripts_held() === true || mt_tuning_run() === true);
     // Check if Move Now button follows plug-in filters
     if ($cfg['movenow'] === "yes" || $tuningStop === true) {
