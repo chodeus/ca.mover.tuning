@@ -279,8 +279,8 @@ function startMover()
         }
     }
 
-    // a stop goes to Unraid's mover only for Unraid's own live run: its stop knows no hold, drops a Mover Tuning run's pid
-    // file while it runs (7.4.1's never signals it; mover.old's waits 2 s), and mover.old's kills a stale pid's process
+    // a stop goes to Unraid's mover only for Unraid's own live run: its stop knows neither the hold nor how a plugin run
+    // ends (it drops the run's pid file within 2 s, signalled or not), and mover.old's kills a stale pid's process
     $tuningStop = $options === "stop" && (mt_scripts_held() === true || mt_unraid_run() === false);
     // Check if Move Now button follows plug-in filters
     if ($cfg['movenow'] === "yes" || $tuningStop === true) {

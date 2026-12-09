@@ -5032,7 +5032,7 @@ stop() {
     local pid holder p said="" waited=0
     holder=$(scriptsHolder)
     pid=$(moverPid)
-    # a stale pid file names no run, and its pid may be another program's now: the file goes
+    # a stale pid file names no run, and its pid may be another program's now: its file goes, by dropStalePid's rule
     if ! isMoverPid "$pid"; then
         dropStalePid "$pid"
         pid=""
