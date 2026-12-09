@@ -57,8 +57,8 @@ stand_in() {
     hash -r
 }
 unstand() { rm -f "$T/bin/$1"; hash -r; }
-POOLS_WALK="/mnt/cache/sh -mindepth 1 -printf %y|%s"
-ARRAY_WALK="/mnt/user0/sh -type f -printf %s|%T@"
+POOLS_WALK="/mnt/cache/sh -mindepth 1 -name .zfs -prune -o -printf %y|%s"
+ARRAY_WALK="/mnt/user0/sh -name .zfs -prune -o -type f -printf %s|%T@"
 OLD='"/mnt/user0/sh/old.txt"	"/mnt/cache/sh/new.txt"'
 
 begin "a renamed file's copy on the array is listed with its new name on the pool, and stays there" synchronizeCache yes
@@ -71,8 +71,9 @@ check "the list's header says nothing was removed" \
     "$(sed -n 2p "$LIST")"
 check "the list's header names the shares checked" "# Shares checked: sh" "$(sed -n 3p "$LIST")"
 there /mnt/user0/sh/old.txt
-notices "$(notice_of 1 "$LIST")"
-log_has "$TITLE"
+# the notice waits for the run's totals (reportTotals)
+notices ""
+log_has "Listed 1 files that may be copies Synchronize left under old names before the sync record: \"$LIST\""
 
 fresh synchronizeCache yes
 synced_before
@@ -312,7 +313,7 @@ for up in /mnt/cache /mnt/user0; do
     unlisted
     log_has "Warning: [sh] cannot look for copies left before the sync record: \"$( [ "$up" = /mnt/cache ] && echo /mnt/user0 || echo /mnt/cache)\" is not mounted. The next run tries again"
 done
-check "nothing was walked for the look" "" "$(grep -e '-mindepth 1 -printf %y' -e '-type f -printf %s|%T@|%P' "$T/find.args" 2>&1)"
+check "nothing was walked for the look" "" "$(grep -e '-printf %y|%s|%T@|%H' -e '-type f -printf %s|%T@|%P' "$T/find.args" 2>&1)"
 unstand find
 rm -f "$T/find.args"
 pools_mounted
@@ -354,7 +355,7 @@ log_lacks 'cannot look for copies'
 begin "a share with no folder on any pool: the list says none, and no pool is walked" synchronizeCache yes
 synced_before
 mk user0 sh/old.txt
-stand_in find "-mindepth 1 -printf %y|%s" "printf '%s\\n' \"\$*\" >>$(printf %q "$T/find.args")"
+stand_in find "-printf %y|%s|%T@|%H" "printf '%s\\n' \"\$*\" >>$(printf %q "$T/find.args")"
 looked
 listed
 check "no pool was walked" "" "$(cat "$T/find.args" 2>/dev/null)"
@@ -389,6 +390,16 @@ unstand awk
 looked
 listed "$OLD"
 
+begin "a dataset's snapshots, which snapdir=visible shows in its .zfs, are neither twins nor copies" synchronizeCache yes
+synced_before
+# a pool file deleted since its snapshot, and a snapshot on the array side of a file still on the pool
+mk cache sh/.zfs/snapshot/s1/old.txt
+mk user0 sh/old.txt
+touch -d '@1700000800.5' /mnt/cache/sh/.zfs/snapshot/s1/old.txt /mnt/user0/sh/old.txt
+twin cache sh/new.txt sh/.zfs/snapshot/s1/x.txt
+looked
+listed
+
 begin "a folder on the pool of a copy's size and time is no twin" synchronizeCache yes
 synced_before
 mkdir -p /mnt/cache/sh/dir
@@ -408,9 +419,9 @@ begin "the pools' walk reads each pool's folder of the share once" synchronizeCa
 synced_before
 twin cache sh/new.txt sh/old.txt
 mk other sh/x.txt
-stand_in find "-mindepth 1 -printf %y|%s" "printf '%s\\n' \"\$*\" >>$(printf %q "$T/find.args")"
+stand_in find "-printf %y|%s|%T@|%H" "printf '%s\\n' \"\$*\" >>$(printf %q "$T/find.args")"
 looked
-check "the pools' walk" '/mnt/cache/sh /mnt/other/sh -mindepth 1 -printf %y|%s|%T@|%H|%P\0' "$(cat "$T/find.args")"
+check "the pools' walk" '/mnt/cache/sh /mnt/other/sh -mindepth 1 -name .zfs -prune -o -printf %y|%s|%T@|%H|%P\0' "$(cat "$T/find.args")"
 unstand find
 rm -f "$T/find.args"
 
@@ -454,8 +465,8 @@ started() {
     check "the run's stderr held nothing" "" "$(cat "$T/err")"
     cp "$T/out" "$MOVER_LOG"
 }
-share "the first run after the update lists the old copy before its moves, and the next run does not look again" yes \
-    movingThreshold 0 freeingThreshold 0 loggingFolder "$T/logs"
+share "the first run after the update lists the old copy before its moves, sends its notice with the run's totals under Notify Moved only, and the next run does not look again" yes \
+    movingThreshold 0 freeingThreshold 0 loggingFolder "$T/logs" notify movedOnly
 cfg_set "$CFG" lastCacheSync 1700000000
 rm -rf "$FLASH" /tmp/ca.mover.tuning-sync "$T/logs"
 twin cache sh/new.txt sh/old.txt
@@ -482,6 +493,19 @@ log_has "Warning: [sh] cannot look for copies left before the sync record: find:
 unstand find
 started
 check "the list's lines" "$OLD" "$(grep -v '^#' "$FLASH/old-copies.txt" 2>&1)"
+
+share "logs on the flash drive: their age removes an old log, never the list beside them" yes \
+    movingThreshold 0 freeingThreshold 0 loggingFolder /boot logfilesDaysold 1
+cfg_set "$CFG" lastCacheSync 1700000000
+rm -rf "$FLASH" /tmp/ca.mover.tuning-sync
+mkdir -p "$FLASH"
+printf '# kept\n' >"$FLASH/old-copies.txt"
+printf 'x\n' >"$FLASH/old.txt"
+touch -d '30 days ago' "$FLASH/old-copies.txt" "$FLASH/old.txt"
+twin cache sh/new.txt sh/old.txt
+started
+check "the list is the one kept" "# kept" "$(cat "$FLASH/old-copies.txt" 2>&1)"
+gone "$FLASH/old.txt"
 rm -rf "$FLASH" /tmp/ca.mover.tuning-sync /boot/config /etc/unraid-version "$T/bin/logger"
 
 finish

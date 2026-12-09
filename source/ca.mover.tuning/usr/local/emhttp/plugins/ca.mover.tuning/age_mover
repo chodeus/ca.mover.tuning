@@ -74,6 +74,8 @@ SYNC_RECORD_OK=""
 PRUNE_SHARES=""
 # "pool|secondary|share" of each cache:yes share that synchronized before (a lastCacheSync), for listOldCopies
 OLD_COPY_SHARES=""
+# files listOldCopies listed this run, for reportTotals' notice
+OLDCOPIESLISTED=0
 # a share with more stale copies than PRUNE_MAX, or than PRUNE_FLOOR and a tenth of its recorded ones, removes none
 PRUNE_MAX=100
 PRUNE_FLOOR=10
@@ -2731,12 +2733,16 @@ syncRecordFinish() {
         mvlogger "Also kept: $((STALEKEPT - DIFFER_LIST_MAX)) more copies of files gone from the primary storage, not listed"
 }
 
+# listOldCopies' list, beside the sync record's copy on the flash drive
+oldCopiesList() { printf '%s\n' "${SYNC_RECORD_FLASH%/*}/old-copies.txt"; }
+
 # once per server, until its list is there: lists each file on the secondary storage of a cache:yes share that synchronized
 # before with no name of its own on the share's other storage and no line in the sync record, but a pool file's size and mtime
 listOldCopies() {
-    local dir=${SYNC_RECORD_FLASH%/*} list pool secondary share root store tmp copy twin a b rc said shares="" n=0
+    local list dir pool secondary share root store tmp copy twin a b rc said shares="" n=0
     local -a pools stores
-    list=$dir/old-copies.txt
+    list=$(oldCopiesList)
+    dir=${list%/*}
     # a record with changes not merged, or on the flash drive only, waits for decideMoveActions to load it: the next run looks
     [ "$TESTMODE" != yes ] && ! syncedPass && [ ! -e "$SOFTSTOPFILE" ] && [ -n "$OLD_COPY_SHARES" ] && [ ! -e "$list" ] &&
         [ ! -e "$SYNC_RECORD.changes" ] && { [ -e "$SYNC_RECORD" ] || [ ! -e "$SYNC_RECORD_FLASH" ]; } || return 0
@@ -2770,8 +2776,9 @@ listOldCopies() {
         # the array's names count as the share's own when its secondary storage is a pool, as in syncRecordPrune
         [ "$secondary" = user0 ] || [ ! -d "/mnt/user0/$share" ] || stores+=("/mnt/user0/$share")
         # NUL-ended "type|size|mtime|folder|name" from the pools, then "size|mtime|name" from the secondary storage, matched by
-        # size and whole seconds as same_copy does; find's line for a name gone during the walk is no failure (syncRecordGone)
-        LC_ALL=C find "$root" -type f -printf '%s|%T@|%P\0' 2>>"$tmp/err" |
+        # size and whole seconds as same_copy does; find's line for a name gone during the walk is no failure (syncRecordGone).
+        # A dataset's .zfs, which snapdir=visible shows, holds snapshots: no twin or copy there, and a walk mounts each one
+        LC_ALL=C find "$root" -name .zfs -prune -o -type f -printf '%s|%T@|%P\0' 2>>"$tmp/err" |
             awk -v ORS='\0' -v ROOT="$root" -v ARRAY="/mnt/user0/$share" -v TEMP="$(installTmpName '')" '
             phase == 1 { sub(/^[^\t]*\t/, ""); recorded[$0]; next }
             phase == 2 {
@@ -2790,7 +2797,7 @@ listOldCopies() {
             }
             END { n = asorti(pair, copies); for (i = 1; i <= n; i++) print copies[i] ORS pair[copies[i]] }' \
                 phase=1 RS='\n' <(syncRecordPaths "$secondary" "$share" 2>>"$tmp/err") phase=2 RS='\0' \
-                <(LC_ALL=C find "${stores[@]}" -mindepth 1 -printf '%y|%s|%T@|%H|%P\0' 2>>"$tmp/err") phase=3 - \
+                <(LC_ALL=C find "${stores[@]}" -mindepth 1 -name .zfs -prune -o -printf '%y|%s|%T@|%H|%P\0' 2>>"$tmp/err") phase=3 - \
                 >>"$tmp/pairs" 2>>"$tmp/err"
         rc=$?
         said=$(grep -v -e ': No such file or directory$' -e ': Not a directory$' "$tmp/err" | head -n 1)
@@ -2819,7 +2826,8 @@ listOldCopies() {
         rm -f -- "$list.tmp"
         mvlogger "Warning: cannot write $(qp "$list"): the next run tries again"
     elif [ "$n" -gt 0 ]; then
-        mvlogger_t "%s files on the secondary storage have the size and modification time, to the second, of a file of their share at another name on a pool: they may be copies Synchronize left under old names. %s lists them, and Mover Tuning removes none of them." "warning" "$n" "$list"
+        OLDCOPIESLISTED=$n
+        mvlogger "Listed $n files that may be copies Synchronize left under old names before the sync record: $(qp "$list")"
     else
         mvlogger "Found no copy left under an old name before the sync record: $(qp "$list") lists none"
     fi
@@ -4880,8 +4888,10 @@ openRun() {
     #Delete list files over $LISTFILESAGE days old.
     find "${LOGFOLDER}"/ca.mover.tuning/* -daystart -mtime +"$LISTFILESAGE" -name '*.list' -delete
 
-    #Delete Mover Log and txt files over $LOGFILESAGE days old.
-    find "${LOGFOLDER}"/ca.mover.tuning/* -daystart -mtime +"$LOGFILESAGE" \( -name '*.log' -o -name '*.txt' \) -delete
+    #Delete Mover Log and txt files over $LOGFILESAGE days old; never listOldCopies' list, there with the logs on the flash drive
+    local list
+    list=$(oldCopiesList)
+    find "${LOGFOLDER}"/ca.mover.tuning/* -daystart -mtime +"$LOGFILESAGE" \( -name '*.log' -o -name '*.txt' \) ! -name "${list##*/}" -delete
 
     #Delete Mover List files with 0 lines.
     find "${LOGFOLDER}"/ca.mover.tuning/* -size 0 -name '*.list' -delete
@@ -5098,6 +5108,9 @@ reportTotals() {
     if [ "$STALENOTREMOVED" -gt 0 ]; then
         mvlogger_t "%s copies on the secondary storage of files gone from the primary storage were not removed. If Mover Tuning logs its actions, its log says why." "failure" "$STALENOTREMOVED"
     fi
+    # here, with the run's moves counted, for Notify's Moved only
+    [ "$OLDCOPIESLISTED" -eq 0 ] ||
+        mvlogger_t "%s files on the secondary storage have the size and modification time, to the second, of a file of their share at another name on a pool: they may be copies Synchronize left under old names. %s lists them, and Mover Tuning removes none of them." "warning" "$OLDCOPIESLISTED" "$(oldCopiesList)"
 }
 
 reset() {
