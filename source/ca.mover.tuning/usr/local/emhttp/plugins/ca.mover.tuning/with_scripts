@@ -2,6 +2,14 @@
 # with_scripts COMMAND [ARG...]: the before script, age_mover movesynced, COMMAND, then the after script. mover.php passes the
 # scripts in MT_BEFORE_SCRIPT and MT_AFTER_SCRIPT; the after script has its turn whenever the before script had one.
 [ "$#" -gt 0 ] || exit 2
+# shellcheck source=cfg.sh source-path=SCRIPTDIR
+. "${0%/*}/cfg.sh" || exit 1
+# no other Mover Tuning run starts until this exits, though the pid file is free between the steps below
+if ! takeScriptsHold; then
+    logger -t move -- "Mover Tuning: the move did not start: another move is running"
+    exit 1
+fi
+trap dropScriptsHold EXIT
 # COMMAND runs Unraid's move, which leaves the sync record as it is: the files it could put back go first (see
 # forgetRecord), and while they cannot, or another move runs, nothing below runs
 "${0%/*}/age_mover" forgetrecord || exit 1
@@ -25,6 +33,8 @@ run_script Before "${MT_BEFORE_SCRIPT:-}"
 if "${0%/*}/age_mover" movesynced; then
     "$@"
     rc=$?
+    # Unraid's mover says why only on its stderr, as when another move took the pid file first
+    [ "$rc" = 0 ] || logger -t move "The move exited $rc"
 else
     rc=$?
     logger -t move "The move did not start: the Mover Tuning run before it, for the shares that synchronize, exited $rc"

@@ -6,42 +6,13 @@
 . "$(dirname "$0")/lib.sh"
 SM=$(realpath "${SM:-$PLUGIN/share_mover}") # run starts it from $T/cwd
 WS=$(realpath "${WS:-$PLUGIN/with_scripts}")
-CFG=/boot/config/plugins/ca.mover.tuning/ca.mover.tuning.cfg
-# the cases write under /boot, /var/local and /usr/local, /var/run/mover.pid and /etc/unraid-version: a mount at one (Unraid's
-# flash drive) refuses
-if ! awk '$5 ~ "^/(boot|var/local|usr/local)(/|$)" || $5 ~ "^/(var|usr|(var/)?run(/mover\\.pid)?|etc(/unraid-version)?)$" { exit 1 }' /proc/self/mountinfo; then
-    echo "test_share_mover.sh writes Unraid's paths and one is a mount here: start it with tests/age_mover/run.sh" >&2
-    exit 2
-fi
+unraid_paths
 mkdir -p /usr/local/sbin
 cat >/usr/local/sbin/mdcmd <<EOF
 #!/bin/bash
 echo "mdcmd \$*" >>$T/mdcmd.calls
 EOF
 chmod 755 /usr/local/sbin/mdcmd
-
-# share <case> <shareUseCache> [key value]...: share sh on pool cache, two pools, and the shipped plugin defaults with these keys
-# changed; the value - removes the key
-share() {
-    CASE=$1
-    local use=$2
-    shift 2
-    rm -rf "${ROOTS[@]}" /boot/config /var/local/emhttp /var/run/mover.pid "$T/mdcmd.calls"
-    mkdir -p /mnt/cache /mnt/user0 /mnt/disk1 /boot/config/plugins/ca.mover.tuning /boot/config/shares /boot/config/pools /var/local/emhttp \
-        /usr/local/emhttp/state
-    printf '%s\n' 'shareCacheEnabled="yes"' 'shareMoverLogging="yes"' >/boot/config/share.cfg
-    printf '%s\n' 'NAME="Tower"' 'timeZone="UTC"' >/boot/config/ident.cfg
-    printf '%s\n' "shareUseCache=\"$use\"" 'shareCachePool="cache"' >/boot/config/shares/sh.cfg
-    : >/boot/config/pools/cache.cfg
-    : >/boot/config/pools/fast.cfg
-    printf '%s\n' 'md_write_method="auto"' >/var/local/emhttp/var.ini
-    cp "$PLUGIN/default.cfg" "$CFG"
-    while [ $# -ge 2 ]; do
-        grep -q "^$1=" "$CFG" || { echo "share: $1 is not in default.cfg" >&2; exit 2; }
-        if [ "$2" = - ]; then sed -i "/^$1=/d" "$CFG"; else sed -i "s|^$1=.*|$1=\"$2\"|" "$CFG"; fi
-        shift 2
-    done
-}
 
 # run <exit status> [stderr]: share_mover sh (or $NAME), through with_scripts when WRAP is set, as mover.php starts it; its output
 # without mvlogger's date as the log; stderr must be exactly the given text, nothing by default
@@ -563,10 +534,10 @@ check "the pid file names the other move" 'mover 30' "$(ps -o args= -p "$mover" 
 kill "$mover" 2>/dev/null
 keys 'the record' "$RECORD" "${KEPT[@]}"
 keys "the record's copy on the flash drive" "$FLASH" "${KEPT[@]}"
-# share_mover finds the other move
+# share_mover finds the other move, which only Unraid's own mover can be
 array_is sh sh/d.txt sh/keep.txt
 scripts_ran before after
-syslog_is 'Mover Tuning: the move did not start: another move is running' "${SCRIPTS_LOG[@]}"
+syslog_is 'Mover Tuning: the move did not start: another move is running' "${SCRIPTS_LOG[@]:0:2}" 'The move exited 1' "${SCRIPTS_LOG[@]:2}"
 
 lost "with_scripts: the record's copy on the flash drive cannot be removed, so nothing runs" yes
 stuck "$FLASH"
@@ -760,6 +731,8 @@ array_is sh sh/a.txt sh/d sh/d/b.txt
 
 # a soft stop of the Mover Tuning run ends the move asked for: the per-share Move does not start
 synced 'with_scripts, a soft stop of Mover Tuning moving first: no per-share Move, and the after script still runs' yes
+# a cache:yes share moves oldest first by the second, then by inode: a.txt a minute older moves first on any file system
+touch -d '-1 minute' /mnt/cache/sh/a.txt
 after_first_rsync "touch $SOFT"
 WRAP=1 run 1
 log_has 'Soft Stopping requested'
@@ -769,7 +742,8 @@ gone "$SOFT"
 scripts_ran before after
 syslog_is "${SCRIPTS_LOG[@]:0:2}" "Mover Tuning: the run before Unraid's move was soft stopped" "${NOT_MOVED/\%s/1}" "${SCRIPTS_LOG[@]:2}"
 
-# as Unraid's schedule or the cache watchdog can start one: it takes the pid file before Mover Tuning moving first does
+# as Unraid's own mover can start one (Move on Main, Unraid's schedule): it takes the pid file before Mover Tuning moving
+# first does
 wrapped 'with_scripts, another move starts during the before script: no Mover Tuning run nor per-share Move, and the syslog says why' yes \
     synchronizeCache yes
 mk cache sh/a.txt
@@ -821,6 +795,6 @@ check 'the run removed the pid file it took' '' "$(ls /var/run/mover.pid 2>/dev/
 cache_is sh sh/a.txt
 unset MOVER_RUN_METHOD
 
-rm -rf "${ROOTS[@]}" /boot/config /var/local/emhttp /var/run/mover.pid /var/run/mover.pid.lock /usr/local/sbin/mdcmd /etc/unraid-version "${RECORD%/*}" \
+rm -rf "${ROOTS[@]}" /boot/config /var/local/emhttp /var/run/mover.pid /var/run/mover.pid.lock /var/run/mover.with_scripts.pid /usr/local/sbin/mdcmd /etc/unraid-version "${RECORD%/*}" \
     "${FLASH%/*}" "$UNTRUSTED" "$T/bin/logger" "$T/bin/rsync" "$T/logs" "$SOFT" /usr/local/emhttp/state
 finish
