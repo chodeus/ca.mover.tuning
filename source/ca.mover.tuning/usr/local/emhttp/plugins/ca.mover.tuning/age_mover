@@ -46,6 +46,8 @@ MOVINGFILE="/var/run/mover.moving"
 HOLD_SINCE=""
 # the after script, due from the before script's turn (runBeforeScript) until runAfterScript runs it
 AFTER_DUE=""
+# the stop that ended the before script (runStoppable)
+STOPPED=""
 AGEMOVER="/usr/local/emhttp/plugins/ca.mover.tuning/age_mover"
 FILES_IN_USE_HELPER="/usr/local/emhttp/plugins/ca.mover.tuning/files_in_use"
 SOFTSTOP_ACK=false
@@ -4799,7 +4801,7 @@ runBeforeScript() {
             runStoppable "$BEFORESCRIPT"
             [ -z "$STEP_LEFT" ] || mvlogger "Processes the before script started still run after a minute; the run ends without waiting for them"
             mvlogger "Before script finished with result: $([ "$STEP_RC" = 0 ] && echo "OK" || echo "$STEP_RC")"
-            [ -z "$STEP_STOP" ] || kill -s "$STEP_STOP" $$
+            [ -z "$STOPPED" ] || kill -s "$STOPPED" $$
         else
             mvlogger "Before script file $BEFORESCRIPT does not exist or is not executable"
             mvlogger "Skipping"
@@ -4877,7 +4879,8 @@ runAfterSteps() {
 closeRun() {
     last_restore_turbo
     mvlogger "Cleaning lock and stop files"
-    rm -f "$SOFTSTOPFILE"
+    # under with_scripts (movesynced) a soft stop is the chain's: with_scripts reads it, then removes it at its end
+    syncedPass || rm -f "$SOFTSTOPFILE"
     dropRunFiles
 
     mvDebuglogger "Cleaning lock and stop files completed" "Cleaning lock and stop files END"
@@ -4935,8 +4938,8 @@ movesynced() {
     openRun
     mvlogger "Before Unraid's move, which leaves a file whose copy is already on the secondary storage: this run moves the files of the cache:yes shares that synchronize, whatever the filters and thresholds; it synchronizes and rebalances nothing, removes no stale copy and resets no Run once setting"
     planAndMove
-    [ ! -e "$SOFTSTOPFILE" ] || soft=1
     closeRun
+    [ ! -e "$SOFTSTOPFILE" ] || soft=1
     [ $((TOTALFILES + TOTALFOLDERS)) -eq 0 ] || reportTotals
     mvlogger "Mover tuning plugin done!"
     [ -z "$soft" ] || { logger -t move -- "Mover Tuning: the run before Unraid's move was soft stopped"; exit 1; }

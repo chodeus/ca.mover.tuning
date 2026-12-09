@@ -1,8 +1,7 @@
 #!/bin/bash
 # shellcheck disable=SC1091,SC2034 # lib.sh is sourced from this folder and reads CASE
 # The before and after scripts of a Mover Tuning run: the real age_mover start on share sh, with Unraid's config files as
-# lib.sh's share writes them. Then with_scripts' hold on the moves between its steps, the real share_mover as its move, and
-# the plugin's stop, soft stop and status while it holds them.
+# lib.sh's share writes them. Then with_scripts (the real share_mover as its move): its hold, and stop, softstop, status.
 . "$(dirname "$0")/lib.sh"
 unraid_paths
 WS=$PLUGIN/with_scripts
@@ -291,6 +290,19 @@ alive() {
 stop_out() { check "the plugin's stop said" "$(printf '%s\n' "$@")" "$(cat "$T/stop.out" 2>&1)"; }
 WAITED=('mover: waiting for the run to end' 'mover: stopped')
 
+# as with_scripts' own trap notes a stop that comes just before a step's traps are set
+cleared "runStoppable with a stop already noted: its command ends as it starts, and the caller's traps come back" yes
+(
+    . "$PLUGIN/cfg.sh"
+    trap 'echo caller' TERM
+    STOPPED=TERM
+    SECONDS=0
+    runStoppable sleep 30
+    echo "$STOPPED $STEP_RC $((SECONDS < 10))"
+    trap -p HUP INT TERM
+) >"$T/out" 2>&1
+check 'the stop, the result, within 10 s, then the traps' "$(printf '%s\n' 'TERM 143 1' "trap -- 'echo caller' SIGTERM")" "$(cat "$T/out")"
+
 cleared "with_scripts: the plugin's stop during its before script ends it and its command; no move starts, the after script runs, and the stop waits for it" yes \
     synchronizeCache yes
 # its command outlives every wait here unless the stop ends it
@@ -308,15 +320,23 @@ syslog_is "Launching before script: $BEFORE" 'Before script finished with result
     "${SCRIPTS_LOG[@]:2}"
 gone "$HOLD"
 
-# the move's stand-in takes the pid file, as Unraid's mover does, and notes each TERM it gets
-MOVE="exec 2>/dev/null; echo \$\$ >$(printf %q "$PIDF"); echo \$\$ >$(printf %q "$T/move.pid")"
-MOVE+="; trap 'echo TERM >>$(printf %q "$T/terms"); rm -f $(printf %q "$PIDF"); sleep 1; exit 143' TERM; for _ in \$(seq 300); do sleep 0.1; done"
-cleared "with_scripts: the plugin's stop during the move ends it with one TERM; the after script runs, and the stop waits for it" yes
+# the move's stand-in takes the pid file, as Unraid's mover does, notes each TERM it gets, and ends some 2 s after the first
+MOVE="exec 2>/dev/null; echo \$\$ >$(printf %q "$PIDF"); echo \$\$ >$(printf %q "$T/move.pid"); t=''"
+MOVE+="; trap 'echo TERM >>$(printf %q "$T/terms"); t=\${t:-\$SECONDS}' TERM; for _ in \$(seq 300); do"
+MOVE+=" [ -z \"\$t\" ] || [ \$((SECONDS - t)) -lt 2 ] || { rm -f $(printf %q "$PIDF"); exit 143; }; sleep 0.1; done"
+cleared "with_scripts: the plugin's stop during the move signals with_scripts alone, which ends it with one TERM; the after script runs, and the stop waits for it" yes
 script after 'sleep 3'
 rm -f "$T/terms" "$T/move.pid"
 ws_start bash -c "$MOVE"
 written "$T/move.pid"
-bash "$AM" stop >"$T/stop.out" 2>&1
+# with_scripts paused: a TERM the move gets meanwhile is the stop's own
+kill -STOP "$WS_PID"
+bash "$AM" stop >"$T/stop.out" 2>&1 &
+stopper=$!
+for _ in $(seq 100); do grep -qs 'mover: waiting' "$T/stop.out" && break; sleep 0.1; done
+check 'the move got no TERM from the stop' '' "$(cat "$T/terms" 2>/dev/null)"
+kill -CONT "$WS_PID"
+wait "$stopper"
 ws_ended 143
 stop_out "${WAITED[@]}"
 alive 'the move' "$(cat "$T/move.pid")" no
@@ -366,6 +386,17 @@ syslog_is "${SCRIPTS_LOG[@]:0:2}" 'Mover Tuning: the move did not start: a soft 
 gone "$SOFT"
 gone "$HOLD"
 
+cleared "with_scripts: a soft stop as the move starts, before it takes the pid file: the move runs, and the syslog says so" yes
+(cd "$T/cwd" && bash "$WS" bash -c "bash $(printf %q "$AM") softstop >$(printf %q "$T/stop.out") 2>&1; echo \$\$ >$(printf %q "$PIDF"); rm $(printf %q "$PIDF")") \
+    >"$T/out" 2>"$T/err"
+check 'with_scripts exited 0' 0 "$?"
+stop_out 'Soft Stop Requested'
+ran 'before ' 'after '
+syslog_is "${SCRIPTS_LOG[@]:0:2}" 'Mover Tuning: the soft stop came once the move had started, which cannot be soft stopped' \
+    "${SCRIPTS_LOG[@]:2}"
+gone "$SOFT"
+gone "$HOLD"
+
 # the logger's hook: the plugin's stop as with_scripts logs the before script's end, which it waits for
 cat >"$T/bin/logger" <<EOF
 #!/bin/bash
@@ -379,6 +410,18 @@ stop_out "${WAITED[@]}"
 ran 'before ' 'after '
 cache_is sh sh/a.txt sh/b.txt
 syslog_is "${SCRIPTS_LOG[@]:0:2}" 'Mover Tuning: the move did not start: it was stopped' "${SCRIPTS_LOG[@]:2}"
+gone "$HOLD"
+
+# the logger's hook: the plugin's stop as with_scripts logs the move's result, before the after script's turn
+sed -i 's/Before script finished with result: OK/The move exited 3/' "$T/bin/logger"
+cleared "with_scripts: the plugin's stop after the move, before the after script: the after script runs to its end" yes
+script after 'sleep 1'
+(cd "$T/cwd" && bash "$WS" bash -c 'exit 3') >"$T/out" 2>"$T/err"
+check 'with_scripts exited 143' 143 "$?"
+stopped
+stop_out "${WAITED[@]}"
+ran 'before ' 'after '
+syslog_is "${SCRIPTS_LOG[@]:0:2}" 'The move exited 3' "${SCRIPTS_LOG[@]:2}"
 gone "$HOLD"
 plain_logger
 
@@ -420,6 +463,26 @@ syslog_is "${SCRIPTS_LOG[@]:0:2}" "Mover Tuning: the run before Unraid's move wa
 gone "$SOFT"
 rm -f "$T/bin/dirname" "$T/hook.run"
 hash -r
+
+# mdcmd's hook: it fails to put the write method back after the moves, then asks the plugin's soft stop as the run for the
+# shares that synchronize tries again, at its end
+cleared "with_scripts: a soft stop as its run for the shares that synchronize ends: that run keeps it, and no move starts" yes \
+    synchronizeCache yes enableTurbo yes
+echo 'md_write_method="0"' >/var/local/emhttp/var.ini
+mkdir -p /usr/local/sbin
+rm -f "$T/mdcmd.failed"
+# shellcheck disable=SC2016 # the stand-in expands its own $*
+printf '#!/bin/bash\n[ "$*" = "set md_write_method 0" ] || exit 0\n[ -e %q ] || { touch %q; exit 1; }\nbash %q softstop >%q 2>&1\n' \
+    "$T/mdcmd.failed" "$T/mdcmd.failed" "$AM" "$T/stop.out" >/usr/local/sbin/mdcmd
+chmod 755 /usr/local/sbin/mdcmd
+with_scripts 1
+stop_out 'Soft Stop Requested'
+ran 'before ' 'after '
+syslog_is "${SCRIPTS_LOG[@]:0:2}" "Mover Tuning: the run before Unraid's move was soft stopped" \
+    'The move did not start: the Mover Tuning run before it, for the shares that synchronize, exited 1' "${SCRIPTS_LOG[@]:2}"
+check 'mdcmd failed once, then the run tried again' yes "$([ -e "$T/mdcmd.failed" ] && echo yes)"
+gone "$SOFT"
+rm -f /usr/local/sbin/mdcmd "$T/mdcmd.failed"
 
 cleared 'with_scripts with a soft stop file an earlier run left: it goes, and the move runs' yes
 touch "$SOFT"

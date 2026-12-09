@@ -769,8 +769,7 @@ log_lacks 'Processing sh share'
 synced 'with_scripts, a stop of Mover Tuning moving first: no per-share Move' yes movefilesTool move
 # shellcheck disable=SC2016 # the hook expands it
 move_hook 'kill -TERM "$(cat /var/run/mover.pid)"'
-# with_scripts' bash names the signal that ended its command
-WRAP=1 run 143 Terminated
+WRAP=1 run 143
 move_unhook
 log_lacks 'Processing sh share'
 check 'the run removed the pid file it took' '' "$(ls /var/run/mover.pid 2>/dev/null)"

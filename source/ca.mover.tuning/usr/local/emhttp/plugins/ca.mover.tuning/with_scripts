@@ -18,10 +18,9 @@ fi
 rm -f "$SOFTSTOPFILE"
 trap 'rm -f "$SOFTSTOPFILE"; dropScriptsHold' EXIT
 
-# step CMD [ARG...]: CMD, which a stop ends (runStoppable); STOPPED then names the stop
+# step CMD [ARG...]: CMD, which a stop ends, one noted in STOPPED before it starts too (runStoppable)
 step() {
     runStoppable "$@"
-    [ -z "$STEP_STOP" ] || STOPPED=$STEP_STOP
     [ -z "$STEP_LEFT" ] || logger -t move "Processes $1 started still run a minute after the stop; going on without them"
 }
 
@@ -68,12 +67,21 @@ moves() {
     step "$@"
     # Unraid's mover says why only on its stderr, as when another move took the pid file first
     [ "$STEP_RC" = 0 ] || logger -t move "The move exited $STEP_RC"
+    # softstop refuses while the move holds the pid file: one still here came as it started or ended
+    [ ! -e "$SOFTSTOPFILE" ] ||
+        logger -t move -- "Mover Tuning: the soft stop came once the move had started, which cannot be soft stopped"
     return "$STEP_RC"
 }
 
 run_script Before "${MT_BEFORE_SCRIPT:-}"
 moves "$@"
 rc=$?
+# the after script runs after a stop too: a stop from here until it starts is only noted, one during it ends it
+stopped=""
+trap 'stopped=HUP' HUP
+trap 'stopped=INT' INT
+trap 'stopped=TERM' TERM
+stopped=${stopped:-$STOPPED} STOPPED=""
 run_script After "${MT_AFTER_SCRIPT:-}"
-[ -z "$STOPPED" ] || exit 143
+[ -z "$stopped$STOPPED" ] || exit 143
 exit "$rc"
