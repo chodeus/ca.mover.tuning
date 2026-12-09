@@ -4794,13 +4794,14 @@ runBeforeScript() {
         if [ -f "$BEFORESCRIPT" ] && [ -x "$BEFORESCRIPT" ]; then
             mvlogger "Launching before script: $BEFORESCRIPT"
             moverStep "Running before script: $(scriptLabel "$BEFORESCRIPT")"
-            local pid="" rc own sig=""
-            # a stop of the run alone (Unraid's stop) reaches the before script's processes too, as the plugin's stop does,
-            # and the run waits for the script to end: only then does the EXIT trap run the after script
+            local pid="" rc own sid left sig=""
+            # a stop of the run alone (Unraid's stop) reaches the before script's processes too, as the plugin's stop does;
+            # the EXIT trap runs the after script once the script has ended, and what it started, or after a minute more
             trap 'sig=HUP; [ -z "$pid" ] || killtree "$pid"' HUP
             trap 'sig=INT; [ -z "$pid" ] || killtree "$pid"' INT
             trap 'sig=TERM; [ -z "$pid" ] || killtree "$pid"' TERM
-            "$BEFORESCRIPT" &
+            # its own session, which what it starts inherits: findable once it has ended
+            setsid -- "$BEFORESCRIPT" &
             pid=$!
             # a stop as the script started found no pid yet
             [ -z "$sig" ] || killtree "$pid"
@@ -4813,6 +4814,17 @@ runBeforeScript() {
                 own=$?
                 # -1: bash lost the result of a script that ended as the signal came; the first wait's stays
                 [ "$own" -lt 0 ] || rc=$own
+                # what it started can outlive it (a TERM trap cleaning up) and gets a minute; its pid, free again, is no
+                # longer the traps' to signal
+                sid=$pid pid="" left=60
+                # shellcheck disable=SC2009 # pgrep counts zombies, which a PID 1 that reaps no orphan keeps
+                while ps -o stat= -s "$sid" | grep -qv '^Z'; do
+                    if [ $((left -= 1)) -lt 0 ]; then
+                        mvlogger "Processes the before script started still run after a minute; the run ends without waiting for them"
+                        break
+                    fi
+                    sleep 1
+                done
             fi
             mvlogger "Before script finished with result: $([ "$rc" = 0 ] && echo "OK" || echo "$rc")"
             trap - HUP INT TERM

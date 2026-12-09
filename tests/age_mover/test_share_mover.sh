@@ -731,6 +731,8 @@ array_is sh sh/a.txt sh/d sh/d/b.txt
 
 # a soft stop of the Mover Tuning run ends the move asked for: the per-share Move does not start
 synced 'with_scripts, a soft stop of Mover Tuning moving first: no per-share Move, and the after script still runs' yes
+# a cache:yes share moves oldest first by the second, then by inode: a.txt a minute older moves first on any file system
+touch -d '-1 minute' /mnt/cache/sh/a.txt
 after_first_rsync "touch $SOFT"
 WRAP=1 run 1
 log_has 'Soft Stopping requested'

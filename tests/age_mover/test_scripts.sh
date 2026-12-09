@@ -165,6 +165,35 @@ sleep 4
 ran "before $RUN" "after $RUN"
 gone "$PIDF"
 
+scripts_case "the plugin's stop during the before script, whose worker cleans up for 3 s on a TERM after the script has ended: the after script starts once the worker has ended"
+script before "worker() { trap 'sleep 3; echo \"worker ended\" >>$(printf %q "$RAN"); exit' TERM; while :; do sleep 0.1; done; }" \
+    'worker & wait'
+start_run
+noted before
+bash "$AM" stop >"$T/stop.out" 2>&1
+ended 143 Terminated
+# the worker's line, in this case's notes whenever it ends
+noted worker
+ran "before $RUN" "worker ended" "after $RUN"
+log_lacks 'still run after a minute'
+gone "$PIDF"
+
+scripts_case "a stop of the run alone during the before script, whose worker ignores a TERM: a minute on, the run says so, runs the after script and ends"
+script before "bash -c 'echo \$\$ >$(printf %q "$T/worker.pid"); trap \"\" TERM; while :; do sleep 0.1; done' & wait"
+# the run's minute of 1 s waits passes at once
+printf '#!/bin/bash\n[ "$*" = 1 ] || exec /bin/sleep "$@"\n' >"$T/bin/sleep"
+chmod 755 "$T/bin/sleep"
+hash -r
+start_run
+noted before
+kill -TERM "$RUN"
+ended 143 Terminated
+ran "before $RUN" "after $RUN"
+log_has 'Processes the before script started still run after a minute; the run ends without waiting for them'
+kill -KILL "$(cat "$T/worker.pid")"
+rm -f "$T/bin/sleep"
+hash -r
+
 scripts_case "the plugin's stop during the after script at the end of the run: the stop ends it, and it does not run again"
 script after 'sleep 30'
 start_run
