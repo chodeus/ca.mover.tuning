@@ -38,7 +38,6 @@
 # If an error occurs in copying a file, the partial file, if present, is deleted and the
 # operation continues on to the next file.
 
-SOFTSTOPFILE="/var/run/moversoft.stop"
 WATCHDOGSTAMP="/var/run/mover.watchdog"
 # the Pause button: the run holds while it exists
 PAUSEFILE="/var/run/mover.pause"
@@ -4699,8 +4698,9 @@ openRun() {
     # mover.php starts no move while the pid file is there: from here, any end of the run but a KILL removes it
     trap runExit EXIT
 
-    # Remove any old /var/run/moversoft.stop files
-    if [ -e $SOFTSTOPFILE ]; then
+    # Remove any old /var/run/moversoft.stop files; under with_scripts (movesynced) one is this chain's, as with_scripts
+    # removed the old one
+    if [ -e $SOFTSTOPFILE ] && ! syncedPass; then
         rm $SOFTSTOPFILE
         mvlogger "Mover soft stop file removed."
     fi
@@ -4794,41 +4794,12 @@ runBeforeScript() {
         if [ -f "$BEFORESCRIPT" ] && [ -x "$BEFORESCRIPT" ]; then
             mvlogger "Launching before script: $BEFORESCRIPT"
             moverStep "Running before script: $(scriptLabel "$BEFORESCRIPT")"
-            local pid="" rc own sid left sig=""
             # a stop of the run alone (Unraid's stop) reaches the before script's processes too, as the plugin's stop does;
             # the EXIT trap runs the after script once the script has ended, and what it started, or after a minute more
-            trap 'sig=HUP; [ -z "$pid" ] || killtree "$pid"' HUP
-            trap 'sig=INT; [ -z "$pid" ] || killtree "$pid"' INT
-            trap 'sig=TERM; [ -z "$pid" ] || killtree "$pid"' TERM
-            # its own session, which what it starts inherits: findable once it has ended
-            setsid -- "$BEFORESCRIPT" &
-            pid=$!
-            # a stop as the script started found no pid yet
-            [ -z "$sig" ] || killtree "$pid"
-            wait "$pid"
-            rc=$?
-            if [ -n "$sig" ]; then
-                # a stop's trap cuts a wait short: wait out the script, then ask bash for its own result
-                while kill -0 "$pid" 2>/dev/null; do wait "$pid"; done
-                wait "$pid"
-                own=$?
-                # -1: bash lost the result of a script that ended as the signal came; the first wait's stays
-                [ "$own" -lt 0 ] || rc=$own
-                # what it started can outlive it (a TERM trap cleaning up) and gets a minute; its pid, free again, is no
-                # longer the traps' to signal
-                sid=$pid pid="" left=60
-                # shellcheck disable=SC2009 # pgrep counts zombies, which a PID 1 that reaps no orphan keeps
-                while ps -o stat= -s "$sid" | grep -qv '^Z'; do
-                    if [ $((left -= 1)) -lt 0 ]; then
-                        mvlogger "Processes the before script started still run after a minute; the run ends without waiting for them"
-                        break
-                    fi
-                    sleep 1
-                done
-            fi
-            mvlogger "Before script finished with result: $([ "$rc" = 0 ] && echo "OK" || echo "$rc")"
-            trap - HUP INT TERM
-            [ -z "$sig" ] || kill -s "$sig" $$
+            runStoppable "$BEFORESCRIPT"
+            [ -z "$STEP_LEFT" ] || mvlogger "Processes the before script started still run after a minute; the run ends without waiting for them"
+            mvlogger "Before script finished with result: $([ "$STEP_RC" = 0 ] && echo "OK" || echo "$STEP_RC")"
+            [ -z "$STEP_STOP" ] || kill -s "$STEP_STOP" $$
         else
             mvlogger "Before script file $BEFORESCRIPT does not exist or is not executable"
             mvlogger "Skipping"
@@ -5054,39 +5025,34 @@ debug() {
     echo "move: done. ZIP file at /boot/logs/ca.mover.tuning-debug-<date-time>.zip created."
 }
 
-killtree() {
-    local pid=$1 child
-
-    for child in $(pgrep --ns $$ -P $pid); do
-        killtree $child
-    done
-    # a paused copy acts on the TERM only once it runs again; a process can end before either signal reaches it
-    [ $pid -ne $$ ] && kill -TERM $pid 2>/dev/null && kill -CONT "$pid" 2>/dev/null
-}
-
 # Caution: stopping mover like this can lead to partial files on the destination
 # and possible incomplete hard link transfer.  Not recommended to do this.
 stop() {
-    local pid waited=0
-    if [ ! -f $PIDFILE ]; then
+    local pid holder p said="" waited=0
+    holder=$(scriptsHolder)
+    if [ ! -f $PIDFILE ] && [ -z "$holder" ]; then
         echo "mover: not running"
         exit 0
     fi
-    pid=$(cat $PIDFILE)
-    killtree $pid
+    pid=$(cat $PIDFILE 2>/dev/null)
+    # with_scripts ends its step in hand, starts no move and runs its after script; a run outside it is signalled here
+    [ -z "$holder" ] || kill -TERM "$holder"
+    if [ -n "$pid" ] && ! { [ -n "$holder" ] && descends_from "$pid" "$holder"; }; then
+        killtree "$pid"
+    fi
     sleep 2
     # a run cleaning ZFS datasets first finishes the step in hand and mounts the dataset back; its pid file keeps another
     # run from starting meanwhile
-    if kill -0 "$pid" 2>/dev/null; then
-        echo "mover: waiting for the run to end"
-        while kill -0 "$pid" 2>/dev/null; do
+    for p in "$holder" "$pid"; do
+        while [ -n "$p" ] && kill -0 "$p" 2>/dev/null; do
+            [ -n "$said" ] || { said=1 && echo "mover: waiting for the run to end"; }
             [ $((waited += 1)) -le 60 ] || {
-                echo "mover: the run (pid $pid) has not ended after a minute; if its after script is running, a second stop ends it"
+                echo "mover: the run (pid $p) has not ended after a minute; if its after script is running, a second stop ends it"
                 exit 1
             }
             sleep 1
         done
-    fi
+    done
     # a run started since this one ended owns them now; a run stopped while cleaning datasets has removed its own
     dropRunFiles "$pid"
     echo "mover: stopped"
@@ -5095,6 +5061,11 @@ stop() {
 
 softstop() {
     echo "Soft Stop Requested"
+    # between with_scripts' steps: it starts no move, then runs its after script
+    if [ ! -f $PIDFILE ] && heldByScripts; then
+        touch $SOFTSTOPFILE
+        exit
+    fi
     if [ ! -f $PIDFILE ]; then
         echo "mover: not running"
         exit 0
@@ -5193,13 +5164,19 @@ usage() {
 }
 
 status() {
+    local holder
     if [ -f $PIDFILE ]; then
         echo "mover: running"
         cat $PIDFILE
         exit 0
-    else
-        echo "mover: not running"
     fi
+    # between with_scripts' steps: its hold
+    if holder=$(scriptsHolder); then
+        echo "mover: running"
+        echo "$holder"
+        exit 0
+    fi
+    echo "mover: not running"
     exit
 }
 

@@ -1,6 +1,7 @@
 #!/bin/bash
-# Shared by age_mover, debug_mover, share_mover and the plg's install step: the plugin config's reader and writer, the
-# pool list and the running-mover check. A key matches as the settings pages read it, its spaces and a first BOM aside.
+# Shared by age_mover, debug_mover, share_mover, with_scripts and the plg's install step: the plugin config's reader and
+# writer, the pool list, the running-mover check and the stops. A key matches as the settings pages read it, its spaces
+# and a first BOM aside.
 
 # trim VAR: VAR loses its outer whitespace, the \r a CRLF line ends in too. In the C locale, so a byte that is not
 # UTF-8 cannot stop the match
@@ -88,12 +89,19 @@ moverRunning() { isMoverPid "$(head -n 1 "$PIDFILE" 2>/dev/null | tr -cd '0-9')"
 # Unraid's mover needs, as it refuses a PIDFILE naming any mover
 SCRIPTS_PIDFILE=/var/run/mover.with_scripts.pid
 
-# true while a with_scripts that is not this process's parent holds the moves
-heldByScripts() {
+# the soft stop: a Mover Tuning run reads it between its steps, with_scripts before each move
+# shellcheck disable=SC2034 # read by age_mover, debug_mover and with_scripts
+SOFTSTOPFILE="/var/run/moversoft.stop"
+
+# prints the pid of the with_scripts that holds the moves, unless that is this process's parent; false when none does
+scriptsHolder() {
     local pid
     pid=$(head -n 1 "$SCRIPTS_PIDFILE" 2>/dev/null | tr -cd '0-9')
-    [ -n "$pid" ] && [ "$pid" != "$PPID" ] && grep -qszE '(^|/)with_scripts$' "/proc/$pid/cmdline"
+    [ -n "$pid" ] && [ "$pid" != "$PPID" ] && grep -qszE '(^|/)with_scripts$' "/proc/$pid/cmdline" && echo "$pid"
 }
+
+# true while a with_scripts that is not this process's parent holds the moves
+heldByScripts() { scriptsHolder >/dev/null; }
 
 # takeFor FILE: FILE names this process, unless a mover's pid is in PIDFILE or another with_scripts holds the moves:
 # false then. The lock makes the check and the write one step: of two starting at once, the second waits, then sees
@@ -110,3 +118,50 @@ takeFor() {
 takePidFile() { takeFor "$PIDFILE"; }
 takeScriptsHold() { takeFor "$SCRIPTS_PIDFILE"; }
 dropScriptsHold() { [ "$(cat "$SCRIPTS_PIDFILE" 2>/dev/null)" != "$$" ] || rm -f "$SCRIPTS_PIDFILE"; }
+
+# killtree PID: TERM to PID and every process below it, the lowest first
+killtree() {
+    local pid=$1 child
+
+    for child in $(pgrep --ns $$ -P "$pid"); do
+        killtree "$child"
+    done
+    # a paused copy acts on the TERM only once it runs again; a process can end before either signal reaches it
+    [ "$pid" -ne $$ ] && kill -TERM "$pid" 2>/dev/null && kill -CONT "$pid" 2>/dev/null
+}
+
+# runStoppable CMD [ARG...]: CMD in its own session; a HUP, INT or TERM ends it and what it started (killtree), then waits
+# a minute at most for those. STEP_RC is CMD's result, STEP_STOP the signal, STEP_LEFT set if they outlived the minute
+# shellcheck disable=SC2034 # the STEP_ values are the caller's
+runStoppable() {
+    local pid="" sig="" own sid left traps
+    traps=$(trap -p HUP INT TERM)
+    trap 'sig=HUP; [ -z "$pid" ] || killtree "$pid"' HUP
+    trap 'sig=INT; [ -z "$pid" ] || killtree "$pid"' INT
+    trap 'sig=TERM; [ -z "$pid" ] || killtree "$pid"' TERM
+    setsid -- "$@" &
+    pid=$!
+    # a stop as CMD started found no pid yet
+    [ -z "$sig" ] || killtree "$pid"
+    wait "$pid"
+    STEP_RC=$? STEP_LEFT=""
+    if [ -n "$sig" ]; then
+        # a stop's trap cuts a wait short: wait out CMD, then ask bash for its own result
+        while kill -0 "$pid" 2>/dev/null; do wait "$pid"; done
+        wait "$pid"
+        own=$?
+        # -1: bash lost the result of a CMD that ended as the signal came; the first wait's stays
+        [ "$own" -lt 0 ] || STEP_RC=$own
+        # what it started can outlive it (a TERM trap cleaning up); its pid, free again, is no longer the traps' to kill
+        sid=$pid pid="" left=60
+        # shellcheck disable=SC2009 # pgrep counts zombies, which a PID 1 that reaps no orphan keeps
+        while ps -o stat= -s "$sid" | grep -qv '^Z'; do
+            [ $((left -= 1)) -ge 0 ] || { STEP_LEFT=1; break; }
+            sleep 1
+        done
+    fi
+    STEP_STOP=$sig
+    # the caller's own traps back
+    trap - HUP INT TERM
+    eval "$traps"
+}
