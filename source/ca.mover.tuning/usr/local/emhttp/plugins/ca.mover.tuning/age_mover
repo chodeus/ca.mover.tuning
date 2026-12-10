@@ -3588,7 +3588,7 @@ installNoReplace() {
         for f in "${present[@]}"; do
             rel=${f#"$SOURCE/./"}
             [ ! -e "$SOURCE/$rel" ] || continue
-            if keepsAName; then extra[$rel]=1; elif [ -e "$DESTINATION/$rel" ]; then goneKept "$DESTINATION/$rel" "$SOURCE/$rel"; fi
+            if keepsAName; then extra[$rel]=1; else goneKept "$DESTINATION/$rel" "$SOURCE/$rel"; fi
         done
         for f in "${present[@]}"; do
             rel=${f#"$SOURCE/./"}
