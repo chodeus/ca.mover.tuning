@@ -1,7 +1,7 @@
 #!/bin/bash
 # shellcheck disable=SC1091,SC2034 # lib.sh is sourced from this folder and reads CASE
-# A ZFS dataset's .zfs, which snapdir=visible shows: the share loop's walks, sizes and counts, and Empty Disks leave its
-# snapshots out, through the real share loop, planner, moves and unraid_empty_disks; a plain folder named .zfs is walked.
+# A ZFS dataset's .zfs, which snapdir=visible shows: the share loop's walks, the sizes and counts below, and Empty Disks
+# leave its snapshots out, through the real share loop, planner, moves and unraid_empty_disks; a plain folder's .zfs is walked.
 . "$(dirname "$0")/lib.sh"
 unraid_paths
 
@@ -47,6 +47,16 @@ one=$(du --block-size=1 /mnt/cache/sh/.h | cut -f1)
 planned "$yes" "keep on primary|/mnt/cache|none|sh/ hidden files"$'\n'"keep on primary|/mnt/cache|none|sh/**/*.iso"
 check "the hidden files' size is sh/.h's alone" "$one" "$(awk -F'|' '$15 == "sh/ hidden files" { print $5 }' "$MOVER_ACTIONLIST")"
 check "the skipped type's size is sh/a.iso's alone" "$one" "$(awk -F'|' '$15 == "sh/**/*.iso" { print $5 }' "$MOVER_ACTIONLIST")"
+
+begin "a skip-listed child dataset's size leaves its snapshots out" filelistf yes filelistv "$T/skip.txt" "${MOVE[@]}"
+mk cache sh/c/b.txt
+one=$(du -s --block-size=1 /mnt/cache/sh/c | cut -f1)
+mk cache sh/c/.zfs/snapshot/s1/b.txt
+printf '%s\n' /mnt/cache/sh/c >"$T/zfs"
+echo /mnt/user/sh/c >"$T/skip.txt"
+planned "$yes" "keep on primary|/mnt/cache|none|sh/c/*"$'\n'"keep on primary|/mnt/cache|none|sh/ ignored files"
+check "the ignored files' size is sh/c's without its .zfs" "$one" "$(awk -F'|' '$15 == "sh/ ignored files" { print $5 }' "$MOVER_ACTIONLIST")"
+rm -f "$T/skip.txt"
 
 # the count shows only in the debug log
 for second in array pool; do

@@ -1,6 +1,6 @@
 #!/bin/bash
-# Used by age_mover, debug_mover, share_mover, with_scripts and the plg's install step: the config's reader and writer,
-# the pools, the running-mover check and the stops. A key matches as the settings pages read it, spaces and a BOM aside.
+# Used by age_mover, debug_mover, share_mover, with_scripts and the plg's install step: config reads and writes, the pools,
+# the walks past a ZFS .zfs, the running-mover check and the stops. A key matches as the settings pages read it, spaces and a BOM aside.
 
 # trim VAR: VAR loses its outer whitespace, the \r a CRLF line ends in too. In the C locale, so a byte that is not
 # UTF-8 cannot stop the match
@@ -108,18 +108,27 @@ zfsSnapdirPrunes() {
     done <<<"$mounts"
 }
 
-# walkDeepFirst ARRAY [-d] ROOT...: what find -depth lists under the ROOTs (-d: the folders alone), less ARRAY's
-# zfsSnapdirPrunes words, which -depth ignores: the other entries, then the folders deepest first. Status: the last failure's
+# duExcludes ARRAY PRUNES: ARRAY gets du's --exclude for each .zfs the zfsSnapdirPrunes words in array PRUNES skip
+duExcludes() {
+    local -n out=$1 from=$2
+    local i
+    out=()
+    for ((i = 0; i + 1 < ${#from[@]}; i++)); do [ "${from[i]}" != -path ] || out+=("--exclude=${from[i + 1]}"); done
+}
+
+# walkDeepFirst ARRAY [-d] ROOT...: find -depth under the ROOTs (-d: the folders alone). With zfsSnapdirPrunes words in
+# ARRAY, which -depth ignores: the other entries, then the folders deepest first. Status: the last failure's
 walkDeepFirst() {
     local -n skip=$1
-    local - rc=0
+    local - rc=0 dirs=()
     set -o pipefail
     shift
-    if [ "$1" = -d ]; then
-        shift
-    else
-        find "$@" "${skip[@]}" ! -type d -print || rc=$?
+    [ "$1" != -d ] || { dirs=(-type d); shift; }
+    if [ ${#skip[@]} -eq 0 ]; then
+        find "$@" -depth "${dirs[@]}"
+        return
     fi
+    [ ${#dirs[@]} -gt 0 ] || find "$@" "${skip[@]}" ! -type d -print || rc=$?
     # a folder's name starts each of its entries' names: the reverse sort puts it after them
     find "$@" "${skip[@]}" -type d -print | LC_ALL=C sort -r || rc=$?
     return "$rc"

@@ -270,9 +270,12 @@ if grep -qs 'shareUseCache="yes\|shareUseCache="prefer"' "$SHARECFG"; then
         FINDSTR="find"
         for p in "${paths[@]}"; do FINDSTR+=" $(qp "$p")"; done
         zfsSnapdirPrunes snap "${paths[@]}"
-        FINDSTR+=" (folders last, deepest first"
-        [ ${#snap[@]} -eq 0 ] || FINDSTR+="; a ZFS dataset's .zfs left out"
-        FINDSTR+=")"
+        # walkDeepFirst's order
+        if [ ${#snap[@]} -eq 0 ]; then
+            FINDSTR+=" -depth"
+        else
+            FINDSTR+=" (folders last, deepest first; a ZFS dataset's .zfs left out)"
+        fi
 
         # find given no folder would list the one it runs in
         if [ ${#paths[@]} -eq 0 ]; then

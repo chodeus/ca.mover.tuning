@@ -1679,6 +1679,7 @@ createFilteredFilelist() {
 
         # the share's walks below leave out each of its ZFS datasets' .zfs, on any storage
         zfsSnapdirPrunes SNAPDIR_PRUNES /mnt/*/"$SHARENAME"
+        duExcludes SNAPDIR_EXCLUDES SNAPDIR_PRUNES
 
         # Alterate SHAREPATH when RebalanceShare=true
         UNATTENDED_ROOTS=()
@@ -2020,7 +2021,7 @@ createFilteredFilelist() {
 
             if [ ${#SKIPPED_MEASURE_PATHS[@]} -gt 0 ]; then
                 # du exits nonzero on a partial read while still printing a total
-                if SKIPPED_PATHS_DU="$(printf '%s\0' "${SKIPPED_MEASURE_PATHS[@]}" | du -sc --block-size=1 --files0-from=- 2>/dev/null)"; then
+                if SKIPPED_PATHS_DU="$(printf '%s\0' "${SKIPPED_MEASURE_PATHS[@]}" | du -sc --block-size=1 "${SNAPDIR_EXCLUDES[@]}" --files0-from=- 2>/dev/null)"; then
                     TOTAL_SKIPPED_PATH_RESERVED_SPACE=$(tail -n1 <<<"$SKIPPED_PATHS_DU" | cut -f1)
                 else
                     mvlogger "Error calculating size for ${SKIPFILESLIST}"
