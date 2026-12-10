@@ -74,6 +74,57 @@ poolNames() {
     done
 }
 
+# zfsSnapdirPrunes ARRAY ROOT...: ARRAY gets find's words that skip the .zfs of each ZFS dataset mounted at or under a ROOT,
+# where snapdir=visible shows the snapshots a walk would mount. They go after find's options; the walk needs an action
+zfsSnapdirPrunes() {
+    local -n words=$1
+    local mounts fstype mp c root pat
+    local -a seen
+    shift
+    words=()
+    if ! mounts=$(findmnt -rn -o FSTYPE,TARGET 2>/dev/null); then
+        [ -n "${SNAPDIR_WARNED:-}" ] || mvlogger "Warning: findmnt cannot list the mounts, so a walk may go into a ZFS dataset's .zfs and mount each snapshot snapdir=visible shows there"
+        SNAPDIR_WARNED=1
+        return 0
+    fi
+    while read -r fstype mp; do
+        # -r writes a space as \x20 and a \ as \x5c. A snapshot mounted inside a .zfs is skipped with it
+        printf -v mp '%b' "$mp"
+        [ "$fstype" = zfs ] && [[ "$mp" != */.zfs/* ]] || continue
+        # /mnt/user0 shows the array disks' folders
+        seen=("$mp")
+        [[ "$mp" =~ ^/mnt/disk[0-9]+(/.*)?$ ]] && seen+=("/mnt/user0${BASH_REMATCH[1]}")
+        for c in "${seen[@]}"; do
+            for root in "$@"; do
+                [ "$c" = "$root" ] || [[ "$c" == "$root"/* ]] || continue
+                # -path takes a glob: the mountpoint's own \ * ? [ are escaped
+                pat=${c//\\/\\\\}
+                pat=${pat//\*/\\*}
+                pat=${pat//\?/\\?}
+                words+=(-path "${pat//\[/\\[}/.zfs" -prune -o)
+                break
+            done
+        done
+    done <<<"$mounts"
+}
+
+# walkDeepFirst ARRAY [-d] ROOT...: what find -depth lists under the ROOTs (-d: the folders alone), less ARRAY's
+# zfsSnapdirPrunes words, which -depth ignores: the other entries, then the folders deepest first. Status: the last failure's
+walkDeepFirst() {
+    local -n skip=$1
+    local - rc=0
+    set -o pipefail
+    shift
+    if [ "$1" = -d ]; then
+        shift
+    else
+        find "$@" "${skip[@]}" ! -type d -print || rc=$?
+    fi
+    # a folder's name starts each of its entries' names: the reverse sort puts it after them
+    find "$@" "${skip[@]}" -type d -print | LC_ALL=C sort -r || rc=$?
+    return "$rc"
+}
+
 # true while pid $1 is a mover: one of its arguments names one, as in the plg's remove_stale_mover_pid ("mover" alone is
 # also inside every ca.mover.tuning path)
 isMoverPid() { grep -qszE '^(.*/)?(age_|share_)?mover(\.old)?$' "/proc/$1/cmdline"; }
