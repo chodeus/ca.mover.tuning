@@ -29,6 +29,22 @@ check "the skip file list's one line is in the package" 1 "$(grep -vc '^# Warnin
 CASE='a command saved in a setting'
 check "it does not run" no "$([ -e "$T/ran" ] && echo yes || echo no)"
 
+CASE="a move's log lines, rsync's /./ after the pool"
+mkdir -p /boot/config/shares /boot/config/pools
+touch /boot/config/shares/Backups.cfg /boot/config/pools/cache.cfg
+{
+    echo '2026-12-03 01:00:00 Moving "/mnt/cache/./Backups/Photos/a b.jpg"  to  "/mnt/user0/"'
+    echo '2026-12-03 01:00:01 Synchronizing  "/mnt/cache/./Private/x.txt"  to  "/mnt/user0/"'
+    echo '2026-12-03 01:00:02 Moving "/mnt/cache/Private/./Backups/y"  to  "/mnt/user0/"'
+} >/mnt/user/logs/ca.mover.tuning/Mover_tuning_2026-12-03.log
+timeout 120 "$PLUGIN/debug_mover" >"$T/debug.out" 2>&1
+check "a share right after /./ is kept, and the names below it and a folder that is no share are dashed, before /./ too" "$(printf '%s\n' \
+    '2026-12-03 01:00:00 Moving "/mnt/cache/./Backups/------/---.jpg"  to  "/mnt/user0/"' \
+    '2026-12-03 01:00:01 Synchronizing  "/mnt/cache/./-------/-.txt"  to  "/mnt/user0/"' \
+    '2026-12-03 01:00:02 Moving "/mnt/cache/-------/./-------/-"  to  "/mnt/user0/"')" \
+    "$(cat "$T/zipped/PLUGIN/Logs/Mover_tuning_2026-12-03.log.txt" 2>&1)"
+rm -rf /boot/config/shares /boot/config/pools
+
 # pid_case <case> <argv0>: debug_mover with the pid file naming a process of that name; mover_state.txt's stale-pid lines
 pid_case() {
     CASE=$1
