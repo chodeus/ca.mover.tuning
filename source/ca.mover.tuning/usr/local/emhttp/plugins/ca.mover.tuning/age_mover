@@ -1530,6 +1530,10 @@ anySync() {
     return 1
 }
 
+# true when storage $1 is a pool removed from the server: no folder under /mnt and no pool settings, which a pool that failed
+# to mount keeps
+storageGone() { [ "$1" != user0 ] && [ ! -d "/mnt/$1" ] && ! poolNames | grep -qxF -- "$1"; }
+
 createFilteredFilelist() {
     mvlogger "$(titleLine 'FILTERING FILES' '*')"
     STALE_TEMPS=$FILTERED_FILELIST.stale
@@ -1586,6 +1590,18 @@ createFilteredFilelist() {
         if [ -z "$PRIMARYSTORAGENAME" ] || [ "$SHAREUSECACHE" = "no" ]; then
             PRIMARYSTORAGENAME="user0"
         fi
+        # Determine secondary storage: a cache:only or cache:no share has none, whatever pool its settings kept
+        SECONDARYSTORAGENAME=$(grep "shareCachePool2=" "$SHARECFG" | cut -d'=' -f 2 | tr -d '"' | tr -d '\r')
+        if [ "$SHAREUSECACHE" = "only" ] || [ "$SHAREUSECACHE" = "no" ]; then
+            SECONDARYSTORAGENAME="none"
+        elif [ -z "$SECONDARYSTORAGENAME" ]; then
+            SECONDARYSTORAGENAME="user0"
+        fi
+        # listOldCopies: a cache:yes share that synchronized before, before the skip below, so a pool that failed to mount
+        # keeps the look due (its mount check); a share on a removed pool is left out
+        [ "$SHAREUSECACHE" = yes ] && [ "${LASTCACHESYNC:-0}" != 0 ] && ! storageGone "$PRIMARYSTORAGENAME" &&
+            ! storageGone "$SECONDARYSTORAGENAME" && OLD_COPY_SHARES+="$PRIMARYSTORAGENAME|$SECONDARYSTORAGENAME|$SHARENAME"$'\n'
+
         # Check if the storage exists
         if [ ! -d "/mnt/$PRIMARYSTORAGENAME" ]; then
             # Do not process this pool if path does not exist
@@ -1594,17 +1610,6 @@ createFilteredFilelist() {
             mvlogger "=> Skipping"
             continue # Move to the next iteration of the loop
         fi
-
-        # Determine secondary storage: a cache:only or cache:no share has none, whatever pool its settings kept
-        SECONDARYSTORAGENAME=$(grep "shareCachePool2=" "$SHARECFG" | cut -d'=' -f 2 | tr -d '"' | tr -d '\r')
-        if [ "$SHAREUSECACHE" = "only" ] || [ "$SHAREUSECACHE" = "no" ]; then
-            SECONDARYSTORAGENAME="none"
-        elif [ -z "$SECONDARYSTORAGENAME" ]; then
-            SECONDARYSTORAGENAME="user0"
-        fi
-        # listOldCopies: a cache:yes share that synchronized before, with its folder on the primary storage or not
-        [ "$SHAREUSECACHE" = yes ] && [ "${LASTCACHESYNC:-0}" != 0 ] &&
-            OLD_COPY_SHARES+="$PRIMARYSTORAGENAME|$SECONDARYSTORAGENAME|$SHARENAME"$'\n'
 
         pool_usage "$PRIMARYSTORAGENAME"
 
@@ -2739,7 +2744,7 @@ oldCopiesList() { printf '%s\n' "${SYNC_RECORD_FLASH%/*}/old-copies.txt"; }
 # once per server, until its list is there: lists each file on the secondary storage of a cache:yes share that synchronized
 # before with no name of its own on the share's other storage and no line in the sync record, but a pool file's size and mtime
 listOldCopies() {
-    local list dir pool secondary share root store tmp copy twin a b rc said shares="" n=0
+    local list dir text pool secondary share root store tmp copy twin a b rc said shares="" n=0
     local -a pools stores
     list=$(oldCopiesList)
     dir=${list%/*}
@@ -2812,17 +2817,17 @@ listOldCopies() {
             return 0
         fi
     done <<<"$OLD_COPY_SHARES"
-    if ! {
-        printf '%s\n' "# Listed by Mover Tuning on $(date '+%F %T'): each file on the secondary storage, then a file of its share at another name on a pool with its size and modification time (to the second)." \
-            "# Each may be a copy Synchronize left under a name its file no longer has, before the sync record. Mover Tuning removed none of them." \
-            "# Shares checked: $shares"
-        while IFS= read -r -d '' copy && IFS= read -r -d '' twin; do
-            n=$((n + 1))
-            qpAll a "$copy"
-            qpAll b "$twin"
-            printf '%s\t%s\n' "${a% }" "${b% }"
-        done <"$tmp/pairs"
-    } 2>/dev/null >"$list.tmp" || ! mv -fT -- "$list.tmp" "$list" 2>/dev/null; then
+    text="# Listed by Mover Tuning on $(date '+%F %T'): each file on the secondary storage, then a file of its share at another name on a pool with its size and modification time (to the second)."$'\n'
+    text+="# Each may be a copy Synchronize left under a name its file no longer has, before the sync record. Mover Tuning removed none of them."$'\n'
+    text+="# Shares checked: $shares"$'\n'
+    while IFS= read -r -d '' copy && IFS= read -r -d '' twin; do
+        n=$((n + 1))
+        qpAll a "$copy"
+        qpAll b "$twin"
+        text+="${a% }"$'\t'"${b% }"$'\n'
+    done <"$tmp/pairs"
+    # ONE %s: bash's printf clears a write error at each conversion, so only one covers every write (the list is the done mark)
+    if ! printf '%s' "$text" 2>/dev/null >"$list.tmp" || ! mv -fT -- "$list.tmp" "$list" 2>/dev/null; then
         rm -f -- "$list.tmp"
         mvlogger "Warning: cannot write $(qp "$list"): the next run tries again"
     elif [ "$n" -gt 0 ]; then

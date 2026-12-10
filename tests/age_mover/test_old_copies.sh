@@ -320,6 +320,57 @@ pools_mounted
 looked
 listed "$OLD"
 
+begin "a pool set up but not mounted, its folder under /mnt gone: no list for any share, and the next run lists" synchronizeCache yes
+synced_before
+twin cache sh/new.txt sh/old.txt
+mkdir -p "$T/shares" && printf '%b\n' 'shareUseCache="yes"\nshareCachePool="other"' >"$T/shares/sh2.cfg"
+mk other sh2/a.txt
+mv /mnt/cache "$T/cache.away"
+printf '%s\n' /mnt/other /mnt/user0 >"$T/mounts"
+looked
+unlisted
+log_has "Warning: [sh] cannot look for copies left before the sync record: \"/mnt/cache\" is not mounted. The next run tries again"
+mv "$T/cache.away" /mnt/cache
+pools_mounted
+looked
+listed "$OLD"
+check "the list's header names both shares" "# Shares checked: sh, sh2" "$(sed -n 3p "$LIST")"
+rm -f "$T/shares/sh2.cfg"
+
+begin "the array not mounted, its folder under /mnt gone, as a run with two pools goes on: no list, and the next run lists" \
+    synchronizeCache yes
+synced_before
+twin cache sh/new.txt sh/old.txt
+mv /mnt/user0 "$T/user0.away"
+printf '%s\n' /mnt/cache /mnt/other >"$T/mounts"
+looked
+unlisted
+log_has "Warning: [sh] cannot look for copies left before the sync record: \"/mnt/user0\" is not mounted. The next run tries again"
+mv "$T/user0.away" /mnt/user0
+pools_mounted
+looked
+listed "$OLD"
+
+begin "a share on a pool removed from the server, primary or secondary, is left out, and the others are listed" synchronizeCache yes
+synced_before
+twin cache sh/new.txt sh/old.txt
+mkdir -p "$T/shares"
+printf '%b\n' 'shareUseCache="yes"\nshareCachePool="gone"' >"$T/shares/sh2.cfg"
+printf '%b\n' 'shareUseCache="yes"\nshareCachePool="cache"\nshareCachePool2="gone2"' >"$T/shares/sh3.cfg"
+looked
+listed "$OLD"
+check "the list's header names only the share checked" "# Shares checked: sh" "$(sed -n 3p "$LIST")"
+rm -f "$T/shares/sh2.cfg" "$T/shares/sh3.cfg"
+
+begin "a list whose header cannot be written, with no copy to list: a warning, no list, and the next run lists" synchronizeCache yes
+synced_before
+mkdir -p "${LIST%/*}" && ln -s /dev/full "$LIST.tmp"
+looked
+no_list
+log_has "Warning: cannot write \"$LIST\": the next run tries again"
+looked
+listed
+
 begin "a share whose secondary storage is a pool: its copy there is listed" synchronizeCache yes
 synced_before
 mk cache sh/new.txt
