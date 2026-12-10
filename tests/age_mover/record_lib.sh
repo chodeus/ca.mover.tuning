@@ -1,5 +1,5 @@
 #!/bin/bash
-# Sourced by test_sync_record.sh and test_stale_copies.sh after lib.sh: the sync record's helpers and stand-ins.
+# Sourced by test_sync_record.sh and test_stale_copies.sh after lib.sh: the record helpers, rm stand-in and pool configs both use.
 # copy_of <share/path>...: a copy on /mnt/user0 as rsync --archive leaves one
 copy_of() { local p; for p; do mkdir -p "/mnt/user0/${p%/*}" && cp -a "/mnt/cache/$p" "/mnt/user0/$p"; done; }
 # line_of <share/path>: the record line of its copy on /mnt/user0 as stat sees it now
