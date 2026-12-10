@@ -1,7 +1,6 @@
 #!/bin/bash
-# Used by age_mover, debug_mover, share_mover, with_scripts and the plg's install and remove steps: config reads and
-# writes, the pools, the walks past a ZFS .zfs, the running-mover check and the stops. A key matches as the settings
-# pages read it, spaces and a BOM aside.
+# Used by age_mover, debug_mover, share_mover, with_scripts and the plg: config reads and writes, the pools,
+# the walks past a ZFS .zfs, the running-mover check and the stops. A key matches as the settings pages read it, spaces and a BOM aside.
 
 # trim VAR: VAR loses its outer whitespace, the \r a CRLF line ends in too. In the C locale, so a byte that is not
 # UTF-8 cannot stop the match

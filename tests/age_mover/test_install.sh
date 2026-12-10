@@ -186,15 +186,22 @@ live_mover() {
     MOVER=$!
     echo "$MOVER" >"$PID"
 }
-# an ended run's pid while a starting run's takeFor holds the pid lock: the holder notes in $T/seen whether mover.pid was
-# still there as it lets go, a second later
+# an ended run's pid while a starting run's takeFor holds the pid lock: the holder lets go half a second after the step
+# logs its cleanup, and notes in $T/seen whether mover.pid was still there then
+CLEANING='Cleaning leftover lock/stop files...'
 held_lock() {
     ended_pid
     rm -f "$T/held" "$T/seen"
+    : >"$MOVER_LOG"
     # shellcheck disable=SC2016 # the holder expands its own arguments
-    flock "$PID.lock" bash -c 'touch "$1/held"; sleep 1; [ -e "$2" ] && echo there >"$1/seen"' _ "$T" "$PID" &
+    flock "$PID.lock" bash -c 'touch "$1/held"
+        for _ in {1..600}; do grep -qF -- "$4" "$3" && break; sleep 0.05; done
+        sleep 0.5
+        [ -e "$2" ] && echo there >"$1/seen"' _ "$T" "$PID" "$MOVER_LOG" "$CLEANING" &
     HOLDER=$!
     for _ in {1..100}; do [ -e "$T/held" ] && return; sleep 0.05; done
+    echo "test_install.sh: flock never took $PID.lock" >&2
+    exit 2
 }
 # pid_cases <run> <step> [arg]...: <run> <case> [arg]... on each mover.pid above
 pid_cases() {
