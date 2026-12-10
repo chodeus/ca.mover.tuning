@@ -269,7 +269,13 @@ if grep -qs 'shareUseCache="yes\|shareUseCache="prefer"' "$SHARECFG"; then
         fi
         FINDSTR="find"
         for p in "${paths[@]}"; do FINDSTR+=" $(qp "$p")"; done
-        FINDSTR+=" -depth"
+        zfsSnapdirPrunes snap "${paths[@]}"
+        # walkDeepFirst's order
+        if [ ${#snap[@]} -eq 0 ]; then
+            FINDSTR+=" -depth"
+        else
+            FINDSTR+=" (folders last, deepest first; a ZFS dataset's .zfs left out)"
+        fi
 
         # find given no folder would list the one it runs in
         if [ ${#paths[@]} -eq 0 ]; then
@@ -278,14 +284,14 @@ if grep -qs 'shareUseCache="yes\|shareUseCache="prefer"' "$SHARECFG"; then
         elif [ "$TESTMODE" = "yes" ]; then
             force_turbo
             mvlogger "Running in Test Mode: $FINDSTR"
-            find "${paths[@]}" -depth
+            walkDeepFirst snap "${paths[@]}"
             restore_turbo
         else
             MOVE=/usr/libexec/unraid/move
             [ -f "$MOVE" ] || MOVE=$(which move)
             force_turbo
             mvlogger "Complete Mover Command: $FINDSTR | $MOVE -d $LOGLEVEL"
-            find "${paths[@]}" -depth | "$MOVE" -d "$LOGLEVEL"
+            walkDeepFirst snap "${paths[@]}" | "$MOVE" -d "$LOGLEVEL"
             st=("${PIPESTATUS[@]}")
             restore_turbo
             # move's own failure first: find's SIGPIPE follows from it
