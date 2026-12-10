@@ -1677,7 +1677,7 @@ createFilteredFilelist() {
         [ "$SHAREUSECACHE" = yes ] && [ "$SYNCHRONIZECACHE" = yes ] && [ -d "$SHAREPATH" ] && ! syncedPass &&
             PRUNE_SHARES+="$PRIMARYSTORAGENAME|$SECONDARYSTORAGENAME|$SHARENAME"$'\n'
 
-        # the share's walks below leave out each of its ZFS datasets' .zfs, on any storage
+        # find's and du's words that leave out the .zfs of each of the share's ZFS datasets, on any storage
         zfsSnapdirPrunes SNAPDIR_PRUNES /mnt/*/"$SHARENAME"
         duExcludes SNAPDIR_EXCLUDES SNAPDIR_PRUNES
 
