@@ -39,23 +39,9 @@ function titleLine() {
 getMoverSettings() {
     #Use the config file instead of input variables (ease execution from command line)
     local config_file="$1"
-    cfg() {
-        local param="$1"
-        local value
-        while IFS='=' read -r key val; do
-            [ "$key" == "$param" ] && {
-                value="$val"
-                break
-            }
-        done <"$config_file"
-        echo "${value//\"/}" # Print value or empty string if not found, without quotes
-    }
-    # mirrors age_mover's cfg_default: one KEY="VALUE" line replaces every KEY line
-    cfg_default() {
-        sed -i "/^$1=/d" "$config_file"
-        [ -n "$(tail -c 1 "$config_file")" ] && echo >>"$config_file"
-        echo "$1=\"$2\"" >>"$config_file"
-    }
+    # as age_mover reads and writes its settings
+    cfg() { cfg_read "$config_file" "$1"; }
+    cfg_default() { cfg_set "$config_file" "$1" "$2"; }
 
     if [[ ! -f "$config_file" ]]; then
         mvlogger "Error: Config file '$config_file' not found."
@@ -110,18 +96,20 @@ else
     SHARECFG="/boot/config/shares/${SHARENAME}.cfg"
 fi
 
+# true, and logged, while the pid file names a running mover
+running() {
+    moverRunning || return 1
+    # whatever the log write does: a full /var/log must not let a second move start
+    mvlogger "already running"
+    return 0
+}
+! running || exit 1
+
 # Remove the pid file only while it still names this run, so overlapping runs cannot delete each other's
 # shellcheck disable=SC2329 # the EXIT traps call it
 pid_cleanup() {
     [ "$(cat "$PIDFILE" 2>/dev/null)" = "$$" ] && rm -f "$PIDFILE"
 }
-
-if ! takePidFile; then
-    mvlogger "already running"
-    exit 1
-fi
-trap pid_cleanup EXIT
-trap 'exit 143' HUP INT TERM
 
 # Only start if config OK
 if [ -f $UNRAIDCFGFILE ]; then
@@ -132,14 +120,18 @@ else
     mvlogger "Fatal error: $UNRAIDCFGFILE does not exist, check this."
     exit 2
 fi
-if [ -f $MOVERTUNINGCFGFILE ]; then
-    #Get Mover Tuning Settings
-    mvlogger "$(titleLine "Global settings" '-')"
-    getMoverSettings $MOVERTUNINGCFGFILE
-else
+if [ ! -f $MOVERTUNINGCFGFILE ]; then
     mvlogger "Fatal error: $MOVERTUNINGCFGFILE does not exist, check this."
     exit 3
 fi
+why=$(cfg_why "$(cfg_state "$MOVERTUNINGCFGFILE")")
+if [ -n "$why" ]; then
+    mvlogger "Fatal error: $MOVERTUNINGCFGFILE $why, so nothing is moved."
+    exit 3
+fi
+#Get Mover Tuning Settings
+mvlogger "$(titleLine "Global settings" '-')"
+getMoverSettings $MOVERTUNINGCFGFILE
 
 shopt -s nullglob
 mapfile -t POOLS < <(poolNames)
@@ -204,6 +196,18 @@ restore_turbo() {
     TURBO_WAS=""
     trap pid_cleanup EXIT
 }
+
+trap pid_cleanup EXIT
+trap 'exit 143' HUP INT TERM
+# Unraid's move leaves the sync record as it is: the files it could put back where a recorded copy was lost go first (see
+# forgetRecord in age_mover), with this run's Test Mode; forgetrecord holds the pid file while it runs
+if [ "$TESTMODE" != yes ]; then
+    "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/age_mover" forgetrecord || exit 1
+fi
+if ! takePidFile; then
+    mvlogger "already running"
+    exit 1
+fi
 
 mvlogger "$(titleLine "Processing $SHARENAME share" '-')"
 if grep -qs 'shareUseCache="yes\|shareUseCache="prefer"' "$SHARECFG"; then
@@ -274,10 +278,11 @@ if grep -qs 'shareUseCache="yes\|shareUseCache="prefer"' "$SHARECFG"; then
         fi
         FINDSTR="find"
         for p in "${paths[@]}"; do FINDSTR+=" $(qp "$p")"; done
+        snap=()
         zfsSnapdirPrunes snap "${paths[@]}"
-        # walkDeepFirst's order
+        # walkDeepFirst's order; files and folders alone: a named pipe or socket can hang Unraid's move
         if [ ${#snap[@]} -eq 0 ]; then
-            FINDSTR+=" -depth"
+            FINDSTR+=" -depth \\( -type f -o -type d \\)"
         else
             FINDSTR+=" (folders last, deepest first; a ZFS dataset's .zfs left out)"
         fi
@@ -289,14 +294,14 @@ if grep -qs 'shareUseCache="yes\|shareUseCache="prefer"' "$SHARECFG"; then
         elif [ "$TESTMODE" = "yes" ]; then
             force_turbo
             mvlogger "Running in Test Mode: $FINDSTR"
-            walkDeepFirst snap "${paths[@]}"
+            walkDeepFirst snap -f "${paths[@]}"
             restore_turbo
         else
             MOVE=/usr/libexec/unraid/move
             [ -f "$MOVE" ] || MOVE=$(which move)
             force_turbo
             mvlogger "Complete Mover Command: $FINDSTR | $MOVE -d $LOGLEVEL"
-            walkDeepFirst snap "${paths[@]}" | "$MOVE" -d "$LOGLEVEL"
+            walkDeepFirst snap -f "${paths[@]}" | "$MOVE" -d "$LOGLEVEL"
             st=("${PIPESTATUS[@]}")
             restore_turbo
             # move's own failure first: find's SIGPIPE follows from it

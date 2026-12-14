@@ -1,9 +1,10 @@
 #!/usr/bin/php
 <?PHP
 require_once("/usr/local/emhttp/plugins/dynamix/include/Wrappers.php");
+require_once("/usr/local/emhttp/plugins/ca.mover.tuning/cfg.php");
 require_once("/usr/local/emhttp/plugins/ca.mover.tuning/perShareMover.php");
 
-$cfg = parse_plugin_cfg("ca.mover.tuning");
+$cfg = mt_cfg(MT_DEFAULT_CFG, MT_SAVED_CFG, $savedCfg);
 $vars = @parse_ini_file("/var/local/emhttp/var.ini");
 // a web request (Move button, status check) may have no $argv[1]
 $mode = $argv[1] ?? "";
@@ -37,6 +38,30 @@ function logger($string)
         putenv("MT_LOG_MESSAGE=$string");
         exec('logger -t move "$MT_LOG_MESSAGE"');
     }
+}
+
+/**
+ * End a start whose saved settings are missing, cannot be read or hold none, as default.cfg's stand in for them in $cfg:
+ * the Error goes to syslog and a notification whatever the settings, and to the terminal of a CLI start.
+ *
+ * @return void
+ */
+function refuseWithoutSettings()
+{
+    global $savedCfg, $bash;
+
+    $why = MT_CFG_WHY[mt_cfg_state($savedCfg, MT_SAVED_CFG)] ?? '';
+    if ($why === '') {
+        return;
+    }
+    putenv("MT_LOG_MESSAGE=Error: " . MT_SAVED_CFG . " $why, so no move was started.");
+    exec('logger -t move "$MT_LOG_MESSAGE"');
+    // the notify setting cannot be read either
+    mt_notify();
+    if ($bash === true) {
+        echo getenv("MT_LOG_MESSAGE") . "\n";
+    }
+    exit(1);
 }
 
 /**
@@ -189,8 +214,6 @@ function startMover()
 {
     global $vars, $cfg, $cron, $watchdog, $bash, $argv, $args;
 
-    logger("Starting Mover Tuning ...");
-
     if (empty($argv[2]) === false) {
         $args[] = trim($argv[2]);
     }
@@ -267,6 +290,10 @@ function startMover()
         exit($rc);
     }
 
+    if ($options === "start") {
+        refuseWithoutSettings();
+    }
+
     [$niceLevel, $ioLevel] = moverPriority();
 
     if ($options !== "stop") {
@@ -309,6 +336,9 @@ function startMover()
 
         if ($cfg['movingThreshold'] >= 0 or $cfg['fillupThreshold'] >= 0 or $cfg['age'] === "yes" or $cfg['sizef'] === "yes" or $cfg['sparsnessf'] === "yes" or $cfg['filelistf'] === "yes" or $cfg['filetypesf'] === "yes" or $cfg['beforeScript'] !== '' or $cfg['afterScript'] !== '' or $cfg['testmode'] === "yes") {
             $age_mover_str = "/usr/local/emhttp/plugins/ca.mover.tuning/age_mover";
+            if ($options === "start") {
+                logger("Starting Mover Tuning ...");
+            }
             //exec("echo 'about to hit mover string here: $age_mover_str' >> /var/log/syslog");
             logger("ionice $ioLevel nice -n $niceLevel $age_mover_str $options");
             runMover("ionice $ioLevel nice -n $niceLevel $age_mover_str $options");
@@ -325,6 +355,11 @@ function startMover()
         logger("ionice $ioLevel nice -n $niceLevel $scripts$mover_str $options");
         runMover("ionice $ioLevel nice -n $niceLevel $scripts$mover_str $options");
     }
+}
+
+// before the cron gates, which would read default.cfg's moverDisabled and parity in place of the saved settings
+if ($force === true || $share === true || $cron === true) {
+    refuseWithoutSettings();
 }
 
 if ($force === true) {

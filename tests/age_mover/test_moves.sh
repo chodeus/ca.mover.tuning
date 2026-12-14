@@ -182,9 +182,12 @@ for tool in rsync move; do
     mk disk1 sh/p/f.txt sh/p/g.txt
     { row 'move from secondary' f sh/p/f.txt; row 'move from secondary' f sh/p/g.txt; } | list
     mkdir -p /mnt/cache/sh/p
-    printf 'newer edit\n' | tee /mnt/cache/sh/p/f.txt >/mnt/cache/sh/p/g.txt
+    # f.txt: the size of its copy on the secondary, another date
+    printf 'y\n' >/mnt/cache/sh/p/f.txt
+    touch -d @1700000000 /mnt/cache/sh/p/f.txt
+    printf 'newer edit\n' >/mnt/cache/sh/p/g.txt
     run_moves
-    content_is /mnt/cache/sh/p/f.txt "newer edit"
+    content_is /mnt/cache/sh/p/f.txt "y"
     content_is /mnt/cache/sh/p/g.txt "newer edit"
     holds disk1 sh sh/p sh/p/f.txt sh/p/g.txt
     log_has 'Left where it is: "/mnt/disk1/sh/p/f.txt" differs from what is already at "/mnt/cache/sh/p/f.txt", which the share shows; remove the copy you do not want'
@@ -216,9 +219,11 @@ mkdir -p /mnt/disk1/sh/e /mnt/cache/sh/p /mnt/cache/sh/e
 cp -a /mnt/disk1/sh/p/f.txt /mnt/cache/sh/p/f.txt
 touch -d 2020-01-01 /mnt/cache/sh/e
 { row 'move from secondary' f sh/p/f.txt; row 'move from secondary' d sh/e; } | list
+e_mtime=$(stat -c %Y /mnt/disk1/sh/e)
 run_moves
 check "the secondary's copy is gone" no "$([ -e /mnt/disk1/sh/p/f.txt ] && echo yes || echo no)"
 log_has 'Moving "/mnt/disk1/./sh/e"'
+check "the primary's folder has the source folder's date" "$e_mtime" "$(stat -c %Y /mnt/cache/sh/e 2>&1)"
 log_lacks 'Left where it is'
 counter PRIMARYCONFLICTFILES 0
 counter NOTMOVEDFILES 0
@@ -596,10 +601,43 @@ for s in sh sp gone; do printf '%s\n' 'moverOverride="yes"' 'synchronizeCache="y
 createFilteredFilelist >/dev/null 2>"$T/loop.err"
 rc=$?
 check "the share loop returned 0 with nothing on stderr" "0|" "$rc|$(cat "$T/loop.err")"
+# no share left out, so no notification of one
+notices ''
 sync_dates 'lastCacheSync="1767323045"' "$G"$'\n'"$S"
 check "the cache:prefer share's override" 'lastCacheSync="5"' "$(grep 'lastCacheSync' "$O/sp.cfg")"
 check "the override with no share config" 'lastCacheSync="5"' "$(grep 'lastCacheSync' "$O/gone.cfg")"
 rm -rf "$CFGPATH" "$T/filtered" "$T/loop.err" "$O/sp.cfg" "$O/gone.cfg"
+
+begin "a share whose override cannot be read is left out of the share loop, beside one that is listed" movingThreshold 0
+# shellcheck disable=SC2034 # read by createFilteredFilelist
+CFGPATH=$T/shares FILTERED_FILELIST=$T/filtered overrideFlag=0
+mkdir -p "$CFGPATH" "$O"
+for s in sh su; do printf '%s\n' 'shareUseCache="yes"' 'shareCachePool="cache"' >"$CFGPATH/$s.cfg"; done
+mk cache sh/a.txt su/b.txt
+# a failing flash drive: the override opens and its read fails (EIO)
+ln -sfn /proc/self/mem "$O/su.cfg"
+createFilteredFilelist >/dev/null 2>"$T/loop.err"
+check "nothing on stderr" "" "$(cat "$T/loop.err")"
+check "the listed files" /mnt/cache/sh/a.txt "$(awk -F'|' 'NR > 1 { print $NF }' "$T/filtered")"
+log_has "Error: \"$O/su.cfg\" cannot be read, so the share is not moved."
+notices "warning|Error: shares not moved, as their override cannot be read or holds no settings: su"
+rm -rf "$CFGPATH" "$T/filtered" "$T/loop.err" "$O"
+
+begin "a share whose override holds no settings is left out of the share loop, as one that cannot be read" movingThreshold 0
+# shellcheck disable=SC2034 # read by createFilteredFilelist
+CFGPATH=$T/shares FILTERED_FILELIST=$T/filtered overrideFlag=0
+mkdir -p "$CFGPATH" "$O"
+for s in sh su sv; do printf '%s\n' 'shareUseCache="yes"' 'shareCachePool="cache"' >"$CFGPATH/$s.cfg"; done
+mk cache sh/a.txt su/b.txt sv/c.txt
+# what a crash during a write can leave: the share would move by the global settings
+head -c 4096 /dev/zero >"$O/su.cfg"
+ln -sfn /proc/self/mem "$O/sv.cfg"
+createFilteredFilelist >/dev/null 2>"$T/loop.err"
+check "nothing on stderr" "" "$(cat "$T/loop.err")"
+check "the listed files" /mnt/cache/sh/a.txt "$(awk -F'|' 'NR > 1 { print $NF }' "$T/filtered")"
+log_has "Error: \"$O/su.cfg\" holds no settings, so the share is not moved."
+notices "warning|Error: shares not moved, as their override cannot be read or holds no settings: su, sv"
+rm -rf "$CFGPATH" "$T/filtered" "$T/loop.err" "$O"
 
 begin 'an override removed during the run: the log says its sync date could not be set' synchronizeCache yes
 override yes 'moverOverride="yes"' 'synchronizeCache="yes"'

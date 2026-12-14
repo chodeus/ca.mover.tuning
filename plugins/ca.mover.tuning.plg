@@ -14,6 +14,17 @@
 <PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" pluginURL="&pluginURL;" icon="wrench" min="6.9.0-rc2">
 
 <CHANGES>
+###2026.12.07
+- feat: The cache watchdog retries early when a backing-off pool is nearly full, at most once an hour. (PilaScat, chodeus)
+- fix: A file hardlinked before its move starts waits for the next run instead of being stored twice. (stuhby, chodeus)
+- fix: A run sets the sync date only in the settings it synced with, so a share set back to cache:yes still syncs its older files. (chodeus)
+- fix: Run once settings edited by hand now go back to No after the run, and the log names each one. (chodeus)
+- fix: Move Size and Sync Size say MiB on the settings pages and in the log, as the plugin counts them. (chodeus)
+- fix: Hand-edited settings with spaces around them, Windows line ends or a BOM now read as the settings page shows them. (chodeus)
+- fix: A hand-edited size, threshold or age the mover cannot use is logged and left out instead of ending the run. (chodeus)
+- fix: A skip file list path holding &amp; or | no longer damages the config. (chodeus)
+- fix: The Mover Tuning Debug Package no longer runs the plugin config as a script. (chodeus)
+
 ###2026.12.03a
 - feat: The cache watchdog retries early when a backing-off pool is nearly full, at most once an hour. (PilaScat, chodeus)
 - fix: A file hardlinked before its move starts waits for the next run instead of being stored twice. (stuhby, chodeus)
@@ -802,19 +813,29 @@ echo ""
 config_file=/boot/config/plugins/&name;/&name;.cfg;
 # cfg_read, cfg_has and cfg_set, as age_mover reads the config, and dropStalePid: upgradepkg above installed them
 . "&plugdir;/cfg.sh" || exit 1
+# Defaults, and an Apply on a config without settings, save default.cfg's version: make it this install's
+cfg_set "&plugdir;/default.cfg" version "&version;" ||
+  echo "Error: &plugdir;/default.cfg could not be given version &version;, so Defaults, and an Apply on a config without settings, save an older one."
+
+# missing, unreadable, empty or nothing (cfg_state); a config the step cannot use is left as it is: the runs refuse it, the pages say why
+config_state=$(cfg_state "$config_file")
 
 # Remove legacy single-line configs if present
-if [[ -f "$config_file" &amp;&amp; $(wc -l &lt; "$config_file") -eq 1 ]]; then
+if [[ -z "$config_state" &amp;&amp; $(wc -l &lt; "$config_file") -eq 1 ]]; then
   rm "$config_file"
+  config_state=missing
 fi
 
-if [[ ! -f "$config_file" ]]; then
+if [[ "$config_state" = missing ]]; then
   echo "Creating file $config_file with default configuration."
   # Create the file with some default values
   echo 'testmode="no"' > $config_file
   echo 'logging="yes"' >> $config_file
   echo 'movenow="yes"' >> $config_file
   echo 'version="&version;"' >> "$config_file"
+  config_state=$(cfg_state "$config_file")
+elif [[ -n "$config_state" ]]; then
+  echo "Error: $config_file $(cfg_why "$config_state"), so it is left as it is and Mover Tuning moves nothing: see its settings page."
 else  
   echo "Updating config file"
   if [ &upgrade; = "major" ]; then
@@ -827,7 +848,7 @@ else
   cfg_set "$config_file" version "&version;"
   if grep -q '^threshold=' "$config_file"; then
     echo "- Updating movingThreshold"
-    sed "s/^threshold=/movingThreshold=/" -i "$config_file"
+    cfg_locked sed "s/^threshold=/movingThreshold=/" -i "$config_file"
   fi
   thresh=$(cfg_read "$config_file" movingThreshold)
   if [ -z "$(cfg_read "$config_file" freeingThreshold)" ] &amp;&amp; [ -n "$thresh" ]; then
@@ -836,7 +857,7 @@ else
   fi
   if grep -qE '^(validateFilenames|invalidFileChars)=' "$config_file"; then
     echo "- Removing the old filename check's settings"
-    sed -i -E '/^(validateFilenames|invalidFileChars)=/d' "$config_file"
+    cfg_locked sed -i -E '/^(validateFilenames|invalidFileChars)=/d' "$config_file"
   fi
 fi
 
@@ -857,10 +878,11 @@ if version_ge "$UNRAID_VERSION" "7.2.1"; then
     TUNING_CRON_FILE="/boot/config/plugins/&name;/mover.tuning.cron"
     DYNAMIX_CRON_FILE="/boot/config/plugins/dynamix/mover.cron"
 
-    # Only perform migration if mover.tuning.cron does NOT exist
+    # Only perform migration if the cfg holds settings (config_state)
+    # AND mover.tuning.cron does NOT exist
     # AND old dynamix/mover.cron exists
     # AND the cfg has no moverTuneCron yet: the migration and every Apply of the settings page write it
-    if [[ ! -f "$TUNING_CRON_FILE" &amp;&amp; -f "$DYNAMIX_CRON_FILE" ]] &amp;&amp; ! cfg_has "$config_file" moverTuneCron; then
+    if [[ -z "$config_state" &amp;&amp; ! -f "$TUNING_CRON_FILE" &amp;&amp; -f "$DYNAMIX_CRON_FILE" ]] &amp;&amp; ! cfg_has "$config_file" moverTuneCron; then
         # Read value from var.ini (missing while plugins install at boot, before emhttp starts)
         SHARE_MOV_SCHED=$(grep '^shareMoverSchedule=' /var/local/emhttp/var.ini 2>/dev/null | cut -d'"' -f2)
 
@@ -870,10 +892,11 @@ if version_ge "$UNRAID_VERSION" "7.2.1"; then
             echo "Detected old Unraid mover schedule — migrating into Mover Tuning."
             echo "Found shareMoverSchedule: [$SHARE_MOV_SCHED]"
             echo "Setting moverTuneCron to: [$SHARE_MOV_SCHED]"
-            cfg_set "$config_file" moverTuneCron "$SHARE_MOV_SCHED"
 
             # updateCron.php retires mover.cron at the first sync or apply that finds this marker and the schedule written, cleared or disabled
-            if touch /boot/config/plugins/&name;/retire.unraid.schedule; then
+            if ! cfg_set "$config_file" moverTuneCron "$SHARE_MOV_SCHED"; then
+                echo "moverTuneCron could not be saved, so mover.cron stays as it is: the next install or update migrates it again."
+            elif touch /boot/config/plugins/&name;/retire.unraid.schedule; then
                 echo "mover.cron becomes mover.cron.old once mover.tuning.cron is written, or the schedule is cleared or disabled."
             else
                 echo "The retirement marker could not be written, so mover.cron stays: rename it to mover.cron.old by hand."
@@ -952,17 +975,25 @@ if [[ -f /boot/config/plugins/&name;/mover.cron ]]; then
 fi
 
 # Once per install history: a share override saved before Use global existed followed the global setting where it said No
-# for these keys. The marker is also in default.cfg, so a No saved after Defaults is never rewritten.
-if [[ -f "$config_file" ]] &amp;&amp; ! grep -q '^migratedOverrideNo=' "$config_file"; then
+# for these keys. The marker is also in default.cfg, so a No saved after Defaults is never rewritten. Run by cfg_locked
+migrateOverrideNo() {
+  ! grep -q '^migratedOverrideNo=' "$config_file" || return 0
   keys='filelistf|filetypesf|sizef|sparsnessf|sizefSync|omovercfg|synchronizeCache'
   for f in /boot/config/plugins/&name;/shareOverrideConfig/*.cfg; do
     [[ -f "$f" ]] || continue
     changed=$(grep -oE "^($keys)=(\"no\"|no)"$'\r'"?\$" "$f" | cut -d= -f1 | tr '\n' ' ')
     [[ -n "$changed" ]] || continue
-    sed -i -E "s/^($keys)=\"no\"(\r?)\$/\1=\"\"\2/; s/^($keys)=no(\r?)\$/\1=\2/" "$f" &amp;&amp; echo "- Share override $(basename "$f" .cfg): ${changed% } now Use global (was No, which followed the global setting)"
+    if sed -i -E "s/^($keys)=\"no\"(\r?)\$/\1=\"\"\2/; s/^($keys)=no(\r?)\$/\1=\2/" "$f"; then
+      echo "- Share override $(basename "$f" .cfg): ${changed% } now Use global (was No, which followed the global setting)"
+    else
+      echo "- Share override $(basename "$f" .cfg): ${changed% } could not be changed to Use global, so they now mean No instead of following the global setting: set Use global on the share's settings to restore that"
+    fi
   done
-  [[ -n "$(tail -c1 "$config_file")" ]] &amp;&amp; echo >> "$config_file"
-  echo 'migratedOverrideNo="yes"' >> "$config_file"
+  cfg_set "$config_file" migratedOverrideNo yes ||
+    echo "- migratedOverrideNo could not be saved, so the next install changes the share overrides' No settings to Use global again."
+}
+if [[ -z "$config_state" ]] &amp;&amp; ! cfg_locked migrateOverrideNo; then
+  echo "- The share overrides were not checked for a No that followed the global setting: the next install checks them."
 fi
 
 # Bring the plugin's own cron files in line with the saved settings; an invalid schedule is logged and its file kept

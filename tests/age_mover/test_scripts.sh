@@ -221,10 +221,13 @@ log_has 'Fatal error: cache not present, or only cache present, and less than 2 
 ran
 gone "$PIDF"
 
-# with_scripts <exit status> [line]: with_scripts with the per-share Move of sh, as mover.php starts it, its scripts from
-# the environment; its output is the log, and nothing is on its stderr but that line (see ended)
+# with_scripts <exit status> [line]: with_scripts with the per-share Move of sh, its scripts from the environment; its output
+# is the log, and nothing is on its stderr but that line (see ended). DIRECT=1 starts share_mover by its path, as mover.php
+# does, so with_scripts leaves the forgetrecord to it
 with_scripts() {
-    (cd "$T/cwd" && bash "$WS" bash "$SM" sh) >"$T/out" 2>"$T/err"
+    local cmd=(bash "$SM" sh)
+    [ -z "${DIRECT-}" ] || cmd=("$SM" sh)
+    (cd "$T/cwd" && bash "$WS" "${cmd[@]}") >"$T/out" 2>"$T/err"
     check "with_scripts exited $1" "$1" "$?"
     check "with_scripts wrote nothing on stderr${2:+ but $2}" "" "$(if [ -n "${2:-}" ]; then grep -vxF -- "$2" "$T/err"; else cat "$T/err"; fi)"
     cp "$T/out" "$MOVER_LOG"
@@ -458,31 +461,34 @@ syslog_is "${SCRIPTS_LOG[@]}"
 gone "$HOLD"
 plain_logger
 
-# dirname is the stand-in's hook: its first call once $T/hook is there runs it, and age_mover calls it as it loads
+# dirname is the stand-in's hook: its first call once $T/hook is there runs it, and age_mover calls it as it loads;
+# $T/hook.forget waits for an age_mover forgetrecord (share_mover's own, in the move's step)
 cat >"$T/bin/dirname" <<EOF
 #!/bin/bash
 [ ! -e $(printf %q "$T/hook") ] || { mv -f $(printf %q "$T/hook") $(printf %q "$T/hook.run") && bash $(printf %q "$T/hook.run"); }
+[ ! -e $(printf %q "$T/hook.forget") ] || ! ps -o args= -p "\$PPID" | grep -q ' forgetrecord$' ||
+    { mv -f $(printf %q "$T/hook.forget") $(printf %q "$T/hook.run") && bash $(printf %q "$T/hook.run"); }
 exec $(printf %q "$(PATH=${PATH#"$T/bin:"} command -v dirname)") "\$@"
 EOF
 chmod 755 "$T/bin/dirname"
 hash -r
-cleared "with_scripts: the plugin's stop as age_mover forgetrecord loads, before the before script's turn: no script runs, and nothing moves" yes
-printf '(setsid bash %q stop >%q 2>&1 &); sleep 3\n' "$AM" "$T/stop.out" >"$T/hook"
-with_scripts 143 Terminated
+cleared "with_scripts: the plugin's stop as share_mover's own forgetrecord loads: the move ends, nothing moves, and the after script runs" yes
+printf '(setsid bash %q stop >%q 2>&1 &); sleep 3\n' "$AM" "$T/stop.out" >"$T/hook.forget"
+DIRECT=1 with_scripts 143 Terminated
 stopped
 stop_out 'mover: stopped'
-ran
+ran 'before ' 'after '
 cache_is sh sh/a.txt sh/b.txt
-syslog_is
+syslog_is "${SCRIPTS_LOG[@]:0:2}" 'The move exited 143' "${SCRIPTS_LOG[@]:2}"
 gone "$HOLD"
 
-cleared "with_scripts: a soft stop as age_mover forgetrecord loads, before the before script's turn: no before script and no move, and the after script runs" yes
-printf 'bash %q softstop >%q 2>&1\n' "$AM" "$T/stop.out" >"$T/hook"
-with_scripts 1
+cleared "with_scripts: a soft stop as share_mover's own forgetrecord loads: no move starts, and the after script runs" yes
+printf 'bash %q softstop >%q 2>&1\n' "$AM" "$T/stop.out" >"$T/hook.forget"
+DIRECT=1 with_scripts 1
 stop_out 'Soft Stop Requested'
-ran 'after '
+ran 'before ' 'after '
 cache_is sh sh/a.txt sh/b.txt
-syslog_is 'Mover Tuning: the move did not start: a soft stop was asked' "${SCRIPTS_LOG[@]:2}"
+syslog_is "${SCRIPTS_LOG[@]:0:2}" 'Mover Tuning: the move did not start: a soft stop was asked for' 'The move exited 1' "${SCRIPTS_LOG[@]:2}"
 gone "$SOFT"
 gone "$HOLD"
 
@@ -751,7 +757,7 @@ agree 'with with_scripts running its before script' 1
 rm -f "$T/syslog"
 mover_php crond start
 php_out
-syslog_is 'Starting Mover Tuning ...' 'Cron + options: start' 'Mover already running'
+syslog_is 'Cron + options: start' 'Mover already running'
 rm -f "$T/syslog"
 mover_php force start
 php_out
@@ -765,7 +771,7 @@ php_out 'mover: stopped'
 calls
 ran 'before ' 'after '
 cache_is sh sh/a.txt sh/b.txt
-syslog_is 'Starting Mover Tuning ...' "ionice -c 2 -n 0 nice -n 0 $INSTALLED/age_mover stop" 'Before script finished with result: 143' \
+syslog_is "ionice -c 2 -n 0 nice -n 0 $INSTALLED/age_mover stop" 'Before script finished with result: 143' \
     'Mover Tuning: the move did not start: it was stopped' "${SCRIPTS_LOG[@]:2}"
 gone "$HOLD"
 
@@ -799,6 +805,24 @@ check "the stop said it stopped" 'mover: stopped' "$(tail -n 1 "$T/php.out")"
 calls
 alive 'the per-share Move' "$SHARE" no
 wait "$SHARE" 2>/dev/null
+gone "$PIDF"
+rm -rf /tmp/mt_standin
+
+cleared "mover.php's stop with Move now without the filters, of a Mover Tuning run started by the plugin's age_mover link: age_mover's stop ends it" yes \
+    movenow no
+echo 'version="7.2.1"' >>/var/local/emhttp/var.ini
+rm -f "$T/calls"
+# its command line as age_mover's own when started as `age_mover start`: mover /usr/local/sbin/age_mover start
+mkdir -p /tmp/mt_standin/sbin
+printf '#!/bin/bash\nsleep 30\n' >/tmp/mt_standin/sbin/age_mover
+bg mover bash /tmp/mt_standin/sbin/age_mover start
+CLI=$!
+echo "$CLI" >"$PIDF"
+mover_php bash stop
+check "the stop said it stopped" 'mover: stopped' "$(tail -n 1 "$T/php.out")"
+calls
+alive 'the run' "$CLI" no
+wait "$CLI" 2>/dev/null
 gone "$PIDF"
 rm -rf /tmp/mt_standin
 

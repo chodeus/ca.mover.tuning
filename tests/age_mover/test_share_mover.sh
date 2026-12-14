@@ -13,13 +13,16 @@ cat >/usr/local/sbin/mdcmd <<EOF
 echo "mdcmd \$*" >>$T/mdcmd.calls
 EOF
 chmod 755 /usr/local/sbin/mdcmd
+# age_mover forgetrecord, which share_mover runs before a move, reads it
+echo 'version="7.2.0"' >/etc/unraid-version
 
 # run <exit status> [stderr]: share_mover sh (or $NAME), through with_scripts when WRAP is set, as mover.php starts it; its output
 # without mvlogger's date as the log; stderr must be exactly the given text, nothing by default
 run() {
-    local rc wrap=()
-    [ -z "${WRAP:-}" ] || wrap=(bash "$WS")
-    (cd "$T/cwd" && "${wrap[@]}" bash "$SM" "${NAME:-sh}") >"$T/out" 2>"$T/err"
+    local rc cmd=(bash "$SM")
+    # with_scripts gets share_mover's path, as mover.php gives it
+    [ -z "${WRAP:-}" ] || cmd=(bash "$WS" "$SM")
+    (cd "$T/cwd" && "${cmd[@]}" "${NAME:-sh}") >"$T/out" 2>"$T/err"
     rc=$?
     sed -E 's/^[A-Z][a-z]{2} [ 0-9][0-9] [0-9:]{8} Share mover: //' "$T/out" >"$MOVER_LOG"
     check "$([ -n "${WRAP:-}" ] && echo with_scripts || echo share_mover) exited $1" "$1" "$rc"
@@ -42,7 +45,7 @@ share 'a yes share in test mode, its version line spaced' yes testmode yes versi
 sed -i 's/^version=.*/ version = "2026.01.02"/' "$CFG"
 mk cache sh/d/a.txt
 run 0
-log_has 'Running in Test Mode: find "/mnt/cache/sh" -depth'
+log_has 'Running in Test Mode: find "/mnt/cache/sh" -depth \( -type f -o -type d \)'
 check 'test mode lists the files and folders' "$(printf '%s\n' /mnt/cache/sh/d/a.txt /mnt/cache/sh/d /mnt/cache/sh)" "$(grep '^/mnt/' "$MOVER_LOG")"
 check 'the title line' '***************************************************** Mover Tuning Plugin version 2026.01.02 ****************************************************' \
     "$(grep -F 'Plugin version' "$MOVER_LOG")"
@@ -57,11 +60,25 @@ share 'a yes share' yes
 mk cache sh/d/a.txt sh/b.txt
 mkdir /mnt/cache/sh/e
 run 0
-log_has 'Complete Mover Command: find "/mnt/cache/sh" -depth | /usr/libexec/unraid/move -d 1'
+log_has 'Complete Mover Command: find "/mnt/cache/sh" -depth \( -type f -o -type d \) | /usr/libexec/unraid/move -d 1'
 log_count 5 'Success'
 cache_is
 array_is sh sh/b.txt sh/d sh/d/a.txt sh/e
 mdcmd_calls
+
+# a named pipe stays on the pool, and so its folder
+share 'a yes share holding a named pipe' yes
+mk cache sh/d/a.txt
+mkfifo /mnt/cache/sh/d/p
+run 0
+cache_is sh sh/d sh/d/p
+array_is sh sh/d sh/d/a.txt
+
+share 'a yes share in test mode holding a named pipe' yes testmode yes
+mk cache sh/d/a.txt
+mkfifo /mnt/cache/sh/d/p
+run 0
+check 'test mode lists the files and folders alone' "$(printf '%s\n' /mnt/cache/sh/d/a.txt /mnt/cache/sh/d /mnt/cache/sh)" "$(grep '^/mnt/' "$MOVER_LOG")"
 
 # with no .zfs to leave out, the walk is find -depth's, in its order
 share 'a share on no ZFS dataset, in test mode' yes testmode yes
@@ -70,11 +87,12 @@ run 0
 check "test mode lists what find -depth does, in its order" "$(find /mnt/cache/sh -depth)" "$(grep '^/mnt/' "$MOVER_LOG")"
 
 # snapdir=visible shows a dataset's snapshots in its .zfs, a child dataset's in its own: move gets none of them. A plain
-# folder's .zfs is a folder like any other
+# folder's .zfs is a folder like any other. The named pipe q stays, as with no dataset
 for mode in test real; do
     share "a yes share on a ZFS dataset, with a child dataset and a plain folder's .zfs, $mode" yes \
         testmode "$([ $mode = test ] && echo yes || echo no)"
     mk cache sh/a.txt sh/.zfs/snapshot/s1/a.txt sh/c/b.txt sh/c/.zfs/snapshot/s1/b.txt sh/p/.zfs/k.txt
+    mkfifo /mnt/cache/sh/q
     printf '%s\n' /mnt/cache/sh /mnt/cache/sh/c >"$T/zfs"
     run 0
     snaps=(sh/.zfs sh/.zfs/snapshot sh/.zfs/snapshot/s1 sh/.zfs/snapshot/s1/a.txt sh/c/.zfs sh/c/.zfs/snapshot sh/c/.zfs/snapshot/s1
@@ -85,12 +103,12 @@ for mode in test real; do
             "$(printf '%s\n' /mnt/cache/sh/a.txt /mnt/cache/sh/c/b.txt /mnt/cache/sh/p/.zfs/k.txt /mnt/cache/sh/p/.zfs /mnt/cache/sh/p \
                 /mnt/cache/sh/c /mnt/cache/sh)" \
             "$(grep '^/mnt/' "$MOVER_LOG" >"$T/listed"; head -n 3 "$T/listed" | LC_ALL=C sort; tail -n +4 "$T/listed")"
-        cache_is sh sh/a.txt sh/c sh/c/b.txt sh/p sh/p/.zfs sh/p/.zfs/k.txt "${snaps[@]}"
+        cache_is sh sh/a.txt sh/c sh/c/b.txt sh/p sh/p/.zfs sh/p/.zfs/k.txt sh/q "${snaps[@]}"
         array_is
     else
         log_has "Complete Mover Command: find \"/mnt/cache/sh\" (folders last, deepest first; a ZFS dataset's .zfs left out) | /usr/libexec/unraid/move -d 1"
         # a dataset's folder stays: rmdir refuses a mountpoint
-        cache_is sh sh/c "${snaps[@]}"
+        cache_is sh sh/c sh/q "${snaps[@]}"
         array_is sh sh/a.txt sh/c sh/c/b.txt sh/p sh/p/.zfs sh/p/.zfs/k.txt
     fi
 done
@@ -101,7 +119,7 @@ echo /mnt/cache/sh >"$T/zfs"
 touch "$T/zfs.findmnt.fail"
 run 0
 log_count 1 "Warning: findmnt cannot list the mounts, so a walk may go into a ZFS dataset's .zfs and mount each snapshot snapdir=visible shows there"
-log_has 'Running in Test Mode: find "/mnt/cache/sh" -depth'
+log_has 'Running in Test Mode: find "/mnt/cache/sh" -depth \( -type f -o -type d \)'
 log_lacks 'left out'
 log_count 1 /mnt/cache/sh/.zfs/snapshot/s1/a.txt
 rm -f "$T/zfs" "$T/zfs.findmnt.fail"
@@ -113,7 +131,7 @@ cp "$T/move.aside" "$T/bin/move"
 run 0
 mv "$T/move.aside" /usr/libexec/unraid/move
 rm "$T/bin/move"
-log_has "Complete Mover Command: find \"/mnt/cache/sh\" -depth | $T/bin/move -d 1"
+log_has "Complete Mover Command: find \"/mnt/cache/sh\" -depth \\( -type f -o -type d \\) | $T/bin/move -d 1"
 array_is sh sh/a.txt
 
 # a move that fails: the run puts the write method back, then exits with move's status
@@ -169,7 +187,7 @@ mk disk10 sh/e.txt
 mk user0 sh/u.txt
 mk other sh/o.txt
 run 0
-log_has 'Complete Mover Command: find "/mnt/disk1/sh" "/mnt/disk2/sh" "/mnt/disk10/sh" -depth | /usr/libexec/unraid/move -d 1'
+log_has 'Complete Mover Command: find "/mnt/disk1/sh" "/mnt/disk2/sh" "/mnt/disk10/sh" -depth \( -type f -o -type d \) | /usr/libexec/unraid/move -d 1'
 cache_is sh sh/c.txt sh/d.txt sh/e.txt
 holds disk1
 holds disk2
@@ -183,7 +201,7 @@ share 'a prefer share, from a second pool' prefer
 echo 'shareCachePool2="other"' >>/boot/config/shares/sh.cfg
 mk other sh/o.txt
 run 0
-log_has 'Complete Mover Command: find "/mnt/other/sh" -depth | /usr/libexec/unraid/move -d 1'
+log_has 'Complete Mover Command: find "/mnt/other/sh" -depth \( -type f -o -type d \) | /usr/libexec/unraid/move -d 1'
 cache_is sh sh/o.txt
 holds other
 
@@ -335,7 +353,7 @@ n='a $(touch ran)'
 mv /boot/config/shares/sh.cfg "/boot/config/shares/$n.cfg"
 mk cache "$n/b.txt"
 NAME=$n run 0
-log_has "Complete Mover Command: find \"/mnt/cache/$n\" -depth | /usr/libexec/unraid/move -d 1"
+log_has "Complete Mover Command: find \"/mnt/cache/$n\" -depth \\( -type f -o -type d \\) | /usr/libexec/unraid/move -d 1"
 check 'the name ran nothing' no "$([ -e "$T/cwd/ran" ] && echo yes || echo no)"
 array_is "$n" "$n/b.txt"
 
@@ -357,6 +375,19 @@ kill $! 2>/dev/null
 wait $! 2>/dev/null
 log_has 'already running'
 log_lacks 'Processing sh share'
+cache_is sh sh/a.txt
+
+# in Test Mode: in a real run, forgetrecord's own check stops it first
+share 'another mover runs and the log cannot be written, as on a full /var/log: a run in Test Mode still stops, leaving the pid file' yes testmode yes
+mk cache sh/a.txt
+bg mover sleep 30
+echo $! >/var/run/mover.pid
+(cd "$T/cwd" && bash "$SM" sh) >/dev/full 2>/dev/null
+rc=$?
+check 'share_mover exited 1' 1 "$rc"
+check 'the pid file names the other mover' "$!" "$(cat /var/run/mover.pid 2>&1)"
+kill $! 2>/dev/null
+wait $! 2>/dev/null
 cache_is sh sh/a.txt
 
 share 'the pid file holds the running mover with spaces, then a second line' yes
@@ -439,6 +470,34 @@ log_has "Fatal error: $CFG does not exist, check this."
 log_lacks 'Plugin version'
 cache_is sh sh/a.txt
 
+share 'a plugin config that cannot be read' yes
+# a failing flash drive: the config opens and its read fails (EIO)
+ln -sfn /proc/self/mem "$CFG"
+mk cache sh/a.txt
+run 3
+log_has "Fatal error: $CFG cannot be read, so nothing is moved."
+log_lacks 'defaulting'
+cache_is sh sh/a.txt
+check 'no pid file' '' "$(cat /var/run/mover.pid 2>/dev/null)"
+
+share 'a plugin config of NUL bytes, as a crash during a write can leave' yes
+rm -f "$CFG" && head -c 4096 /dev/zero >"$CFG"
+mk cache sh/a.txt
+run 3
+log_has "Fatal error: $CFG holds no settings, so nothing is moved."
+log_lacks 'defaulting'
+cache_is sh sh/a.txt
+check 'the config left as it was' '4096 0' "$(wc -c <"$CFG") $(tr -d '\000' <"$CFG" | wc -c)"
+
+share 'turbo on, saved with spaces around the =' yes
+sed -i 's|^enableTurbo=.*|enableTurbo = "yes"|' "$CFG"
+cp "$CFG" "$T/cfg.before"
+mk cache sh/a.txt
+run 0
+mdcmd_calls 'set md_write_method 1' 'set md_write_method auto'
+check 'the plugin config is as it was' "$(cat "$T/cfg.before")" "$(cat "$CFG")"
+array_is sh sh/a.txt
+
 for pools in 1 0; do
     share "$pools pool config(s), and no /mnt/user0 mount" yes
     rm /boot/config/pools/fast.cfg
@@ -451,22 +510,27 @@ for pools in 1 0; do
 done
 
 # with_scripts, as mover.php starts the per-share Move, the forced move and Move Now without the filters: age_mover
-# forgetrecord first, on the sync record at age_mover's own paths
+# forgetrecord, which share_mover runs once it has read its Test Mode and with_scripts before Unraid's mover, on the sync
+# record at age_mover's own paths
 RECORD=$(sed -n 's/^SYNC_RECORD="\(.*\)"$/\1/p' "${WS%/*}/age_mover")
 FLASH=$(sed -n 's/^SYNC_RECORD_FLASH="\(.*\)"$/\1/p' "${WS%/*}/age_mover")
 UNTRUSTED=$(sed -n 's/^SYNC_RECORD_UNTRUSTED="\(.*\)"$/\1/p' "${WS%/*}/age_mover")
-SOFT=$(sed -n 's/^SOFTSTOPFILE="\(.*\)"$/\1/p' "${WS%/*}/cfg.sh")
+STOPFILE=$(sed -n 's/^SOFTSTOPFILE="\(.*\)"$/\1/p' "${WS%/*}/cfg.sh")
 [ -n "$RECORD" ] && [ -n "$FLASH" ] && [ -n "$UNTRUSTED" ] ||
     { echo "test_share_mover.sh: no SYNC_RECORD, SYNC_RECORD_FLASH or SYNC_RECORD_UNTRUSTED read from ${WS%/*}/age_mover" >&2; exit 2; }
-[ -n "$SOFT" ] || { echo "test_share_mover.sh: no SOFTSTOPFILE read from ${WS%/*}/cfg.sh" >&2; exit 2; }
-echo 'version="7.2.0"' >/etc/unraid-version
+[ -n "$STOPFILE" ] || { echo "test_share_mover.sh: no SOFTSTOPFILE read from ${WS%/*}/cfg.sh" >&2; exit 2; }
 cat >"$T/bin/logger" <<EOF
 #!/bin/bash
 printf '%s\n' "\${@: -1}" >>"$T/syslog"
 EOF
 mkdir -p "$T/stuck" "$T/scripts"
 for s in before after; do printf '#!/bin/bash\necho %s >>%q\n' "$s" "$T/scripts/ran" >"$T/scripts/$s"; done
-chmod 755 "$T/bin/logger" "$T/scripts/before" "$T/scripts/after"
+# a Before script that sets Test Mode to $TO, as Apply on the settings page while it runs
+# shellcheck disable=SC2016 # the script expands its own $TO
+printf '#!/bin/bash\necho before >>%q\nsed -i "s/^testmode=.*/testmode=\\"$TO\\"/" %q\n' "$T/scripts/ran" "$CFG" >"$T/scripts/toggle"
+# a Before script that moves keep.txt's copy off the array, as an archiving script might
+printf '#!/bin/bash\necho before >>%q\nmv /mnt/user0/sh/keep.txt %q\n' "$T/scripts/ran" "$T/archived.txt" >"$T/scripts/takecopy"
+chmod 755 "$T/bin/logger" "$T/scripts/before" "$T/scripts/after" "$T/scripts/toggle" "$T/scripts/takecopy"
 export MT_BEFORE_SCRIPT=$T/scripts/before MT_AFTER_SCRIPT=$T/scripts/after
 # stuck <path>: an rm that removes the other operands and fails on that one, as on a flash drive gone read-only, for
 # PATH=$T/stuck:$PATH
@@ -494,12 +558,22 @@ exec $(command -v mktemp) "\$@"
 EOF
     chmod 755 "$T/stuck/mktemp"
 }
-# wrapped <case> [key value]...: share, with no sync record, syslog line, notice, script run, stand-in or Mover Tuning log,
-# and the log folder in $T/logs
+# soft_stop: a mktemp, for PATH=$T/stuck:$PATH, whose first call (in forgetrecord's merge) asks for a soft stop, as the
+# page's Soft Stop does while forgetrecord holds the pid file
+soft_stop() {
+    cat >"$T/stuck/mktemp" <<EOF
+#!/bin/bash
+[ -e "$T/second" ] || "${WS%/*}/age_mover" softstop >"$T/second" 2>&1
+exec $(command -v mktemp) "\$@"
+EOF
+    chmod 755 "$T/stuck/mktemp"
+}
+# wrapped <case> [key value]...: share, with no sync record, syslog line, notice, script run, stand-in, soft stop or Mover
+# Tuning log, and the log folder in $T/logs
 wrapped() {
     share "$@" loggingFolder "$T/logs"
-    rm -rf "${RECORD%/*}" "${FLASH%/*}" "$UNTRUSTED" "$T/syslog" "$NOTIFY_LOG" "$T/scripts/ran" "$T"/stuck/* "$T/second" "$T/logs" \
-        "$T/bin/rsync" "$SOFT"
+    rm -rf "${RECORD%/*}" "${FLASH%/*}" "$UNTRUSTED" "$T/syslog" "$NOTIFY_LOG" "$T/scripts/ran" "$T"/stuck/* "$T/second" "$T/seen" \
+        "$T/archived.txt" "$STOPFILE" "$T/logs" "$T/bin/rsync"
     hash -r
 }
 # lost <case> [key value]...: wrapped, then on share sh: keep.txt synchronized, d.txt synchronized and then deleted from
@@ -514,6 +588,8 @@ lost() {
     {
         for f in keep d; do printf '%s|user0/sh/%s.txt\n' "$(stat -c '%s|%.9Y|%.9Z' "/mnt/user0/sh/$f.txt")" "$f"; done
         echo '1|1.000000000|1.000000000|nopool/sh/z.txt'
+        # the share's own line, as a run before this one wrote it
+        printf 'cache|%s||user0/sh\n' "$(stat -c %.9W /mnt/cache/sh)"
     } >"$RECORD"
     printf '+%s|user0/sh/x.txt\n' "$(stat -c '%s|%.9Y|%.9Z' /mnt/cache/sh/x.txt)" >"$RECORD.changes"
     { cat "$RECORD"; sed 's/^+//' "$RECORD.changes"; } | gzip >"$FLASH"
@@ -593,12 +669,72 @@ scripts_ran before after
 syslog_is "${SCRIPTS_LOG[@]}"
 notices ''
 
-lost 'with_scripts while another mover runs: nothing runs, and the record stays' yes
+# testmode -: no testmode in the plugin config, which share_mover reads as yes
+for mode in yes -; do
+    lost "with_scripts in Test Mode (testmode $mode): the per-share Move lists its files and leaves the record and its copy on the flash drive as they were" yes testmode "$mode"
+    WRAP=1 run 0
+    keys 'the record' "$RECORD" "${KEPT[@]}"
+    there "$RECORD.changes"
+    keys "the record's copy on the flash drive" "$FLASH" "${ALL[@]}"
+    cache_is sh sh/keep.txt sh/x.txt
+    array_is sh sh/d.txt sh/keep.txt
+    scripts_ran before after
+done
+
+lost 'with_scripts: a Before script that sets Test Mode on: the per-share Move lists its files and leaves the record and its copy on the flash drive as they were' yes testmode no
+TO=yes MT_BEFORE_SCRIPT=$T/scripts/toggle WRAP=1 run 0
+keys 'the record' "$RECORD" "${KEPT[@]}"
+there "$RECORD.changes"
+keys "the record's copy on the flash drive" "$FLASH" "${ALL[@]}"
+cache_is sh sh/keep.txt sh/x.txt
+array_is sh sh/d.txt sh/keep.txt
+scripts_ran before after
+
+lost 'with_scripts: a Before script that sets Test Mode off: the record drops x.txt before the per-share Move, so the next run keeps the x.txt it puts there' yes testmode yes
+TO=no MT_BEFORE_SCRIPT=$T/scripts/toggle WRAP=1 run 0
+keys 'the record' "$RECORD" "${KEPT[@]}"
+gone "$RECORD.changes"
+keys "the record's copy on the flash drive" "$FLASH" "${KEPT[@]}"
+array_is sh sh/d.txt sh/keep.txt sh/x.txt
+scripts_ran before after
+next_run
+array_is sh sh/keep.txt sh/x.txt
+counter STALEREMOVED 1
+
+lost "with_scripts around Unraid's mover, which has no Test Mode: the record drops x.txt, whose copy was lost, before the mover starts" yes testmode yes
+printf '#!/bin/bash\ncat %q %q 2>/dev/null | grep -c /x.txt >%q\nexit 0\n' "$RECORD" "$RECORD.changes" "$T/seen" >"$T/stuck/mover" && chmod 755 "$T/stuck/mover"
+bash "$WS" "$T/stuck/mover" start >/dev/null 2>&1
+check 'with_scripts exited' 0 "$?"
+check "x.txt's keys when the mover started" 0 "$(cat "$T/seen" 2>&1)"
+keys 'the record' "$RECORD" "${KEPT[@]}"
+keys "the record's copy on the flash drive" "$FLASH" "${KEPT[@]}"
+scripts_ran before after
+
+lost "with_scripts around Unraid's mover: the record drops the key of a copy the Before script moves away, before the mover starts" yes
+printf '#!/bin/bash\ncat %q %q 2>/dev/null | grep -c /keep.txt >%q\nexit 0\n' "$RECORD" "$RECORD.changes" "$T/seen" >"$T/stuck/mover" && chmod 755 "$T/stuck/mover"
+MT_BEFORE_SCRIPT=$T/scripts/takecopy bash "$WS" "$T/stuck/mover" start >/dev/null 2>&1
+check 'with_scripts exited' 0 "$?"
+check "keep.txt's keys when the mover started" 0 "$(cat "$T/seen" 2>&1)"
+scripts_ran before after
+
+lost "with_scripts around Unraid's mover: the record's copy on the flash drive cannot be removed, so the mover does not start" yes
+stuck "$FLASH"
+printf '#!/bin/bash\n: >%q\n' "$T/seen" >"$T/stuck/mover" && chmod 755 "$T/stuck/mover"
+PATH=$T/stuck:$PATH bash "$WS" "$T/stuck/mover" start >/dev/null 2>&1
+check 'with_scripts exited' 1 "$?"
+gone "$T/seen"
+keys "the record's copy on the flash drive" "$FLASH" "${ALL[@]}"
+scripts_ran before after
+syslog_is "${SCRIPTS_LOG[@]:0:2}" "Mover Tuning: ${NOT_STARTED/\%s/\"$FLASH\"}" "${SCRIPTS_LOG[@]:2}"
+notices "warning|${NOT_STARTED/\%s/$FLASH}"
+
+lost 'with_scripts while another mover runs: neither the scripts nor the per-share Move start, and the record stays' yes
 bg mover sleep 30
 echo $! >/var/run/mover.pid
 WRAP=1 run 1
 kill $! 2>/dev/null
 wait $! 2>/dev/null
+log_lacks 'already running'
 cache_is sh sh/keep.txt sh/x.txt
 array_is sh sh/d.txt sh/keep.txt
 there "$RECORD.changes"
@@ -619,9 +755,29 @@ keys "the record's copy on the flash drive" "$FLASH" "${KEPT[@]}"
 # share_mover finds the other move, which only Unraid's own mover can be
 array_is sh sh/d.txt sh/keep.txt
 scripts_ran before after
-syslog_is 'Mover Tuning: the move did not start: another move is running' "${SCRIPTS_LOG[@]:0:2}" 'The move exited 1' "${SCRIPTS_LOG[@]:2}"
+syslog_is "${SCRIPTS_LOG[@]:0:2}" 'Mover Tuning: the move did not start: another move is running' 'The move exited 1' "${SCRIPTS_LOG[@]:2}"
 
-lost "with_scripts: the record's copy on the flash drive cannot be removed, so nothing runs" yes
+for cmd in share_mover mover; do
+    lost "with_scripts around $cmd: a soft stop asked for while the record changes keeps the move from starting, and its stop file goes" yes
+    soft_stop
+    EXITED=""
+    if [ "$cmd" = share_mover ]; then
+        EXITED='The move exited 1'
+        PATH=$T/stuck:$PATH WRAP=1 run 1
+        cache_is sh sh/keep.txt sh/x.txt
+        array_is sh sh/d.txt sh/keep.txt
+    else
+        printf '#!/bin/bash\n: >%q\n' "$T/seen" >"$T/stuck/mover" && chmod 755 "$T/stuck/mover"
+        PATH=$T/stuck:$PATH bash "$WS" "$T/stuck/mover" start >/dev/null 2>&1
+        check 'with_scripts exited' 1 "$?"
+        gone "$T/seen"
+    fi
+    gone "$STOPFILE"
+    syslog_is "${SCRIPTS_LOG[@]:0:2}" 'Mover Tuning: the move did not start: a soft stop was asked for' \
+        ${EXITED:+"$EXITED"} "${SCRIPTS_LOG[@]:2}"
+done
+
+lost "with_scripts: the record's copy on the flash drive cannot be removed, so the per-share Move does not start" yes
 stuck "$FLASH"
 PATH=$T/stuck:$PATH WRAP=1 run 1
 log_lacks 'Complete Mover Command'
@@ -630,15 +786,15 @@ gone /var/run/mover.pid
 cache_is sh sh/keep.txt sh/x.txt
 array_is sh sh/d.txt sh/keep.txt
 keys "the record's copy on the flash drive" "$FLASH" "${ALL[@]}"
-scripts_ran
-syslog_is "Mover Tuning: ${NOT_STARTED/\%s/\"$FLASH\"}"
+scripts_ran before after
+syslog_is "${SCRIPTS_LOG[@]:0:2}" "Mover Tuning: ${NOT_STARTED/\%s/\"$FLASH\"}" 'The move exited 1' "${SCRIPTS_LOG[@]:2}"
 notices "warning|${NOT_STARTED/\%s/$FLASH}"
 
 lost "with_scripts: the record's copy on the flash drive cannot be removed, with notices and logging off" yes notify no logging no
 stuck "$FLASH"
 PATH=$T/stuck:$PATH WRAP=1 run 1
 cache_is sh sh/keep.txt sh/x.txt
-syslog_is "Mover Tuning: ${NOT_STARTED/\%s/\"$FLASH\"}"
+syslog_is "${SCRIPTS_LOG[@]:0:2}" "Mover Tuning: ${NOT_STARTED/\%s/\"$FLASH\"}" 'The move exited 1' "${SCRIPTS_LOG[@]:2}"
 notices ''
 
 lost 'with_scripts: a record that cannot drop only x.txt goes whole, and the move runs' yes
@@ -649,11 +805,11 @@ gone "$RECORD.changes"
 gone "$FLASH"
 array_is sh sh/d.txt sh/keep.txt sh/x.txt
 scripts_ran before after
-syslog_is "Mover Tuning: removed the sync record \"$RECORD\", as it cannot drop only the files whose copy on the secondary storage is missing: the next run checks each synchronized file again" "${SCRIPTS_LOG[@]}"
+syslog_is "${SCRIPTS_LOG[@]:0:2}" "Mover Tuning: removed the sync record \"$RECORD\", as it cannot drop only the files whose copy on the secondary storage is missing: the next run checks each synchronized file again" "${SCRIPTS_LOG[@]:2}"
 notices ''
 
 for left in "$RECORD" "$RECORD.changes"; do
-    lost "with_scripts: a record that cannot drop only x.txt, nor go whole, as $([ "$left" = "$RECORD" ] && echo 'the record' || echo 'its changes') cannot be removed, so nothing runs" yes
+    lost "with_scripts: a record that cannot drop only x.txt, nor go whole, as $([ "$left" = "$RECORD" ] && echo 'the record' || echo 'its changes') cannot be removed, so the per-share Move does not start" yes
     no_mktemp
     stuck "$left"
     PATH=$T/stuck:$PATH WRAP=1 run 1
@@ -664,8 +820,8 @@ for left in "$RECORD" "$RECORD.changes"; do
     for f in "$RECORD" "$RECORD.changes"; do
         if [ "$f" = "$left" ]; then there "$f"; else gone "$f"; fi
     done
-    scripts_ran
-    syslog_is "Mover Tuning: ${NOT_STARTED/\%s/\"$left\"}"
+    scripts_ran before after
+    syslog_is "${SCRIPTS_LOG[@]:0:2}" "Mover Tuning: ${NOT_STARTED/\%s/\"$left\"}" 'The move exited 1' "${SCRIPTS_LOG[@]:2}"
     notices "warning|${NOT_STARTED/\%s/$left}"
 done
 
@@ -688,7 +844,7 @@ gone "$UNTRUSTED"
 array_is sh sh/d.txt sh/keep.txt sh/x.txt
 counter STALEREMOVED 0
 
-lost "with_scripts: a record in a folder the mover does not trust, which cannot be marked, so nothing runs" yes
+lost "with_scripts: a record in a folder the mover does not trust, which cannot be marked, so the per-share Move does not start" yes
 chmod 777 "${RECORD%/*}"
 mkdir "$UNTRUSTED"
 WRAP=1 run 1
@@ -698,8 +854,8 @@ there "$RECORD.changes"
 gone "$FLASH"
 cache_is sh sh/keep.txt sh/x.txt
 array_is sh sh/d.txt sh/keep.txt
-scripts_ran
-syslog_is "Mover Tuning: ${NOT_STARTED/\%s/\"$RECORD\"}"
+scripts_ran before after
+syslog_is "${SCRIPTS_LOG[@]:0:2}" "Mover Tuning: ${NOT_STARTED/\%s/\"$RECORD\"}" 'The move exited 1' "${SCRIPTS_LOG[@]:2}"
 notices "warning|${NOT_STARTED/\%s/$RECORD}"
 
 wrapped 'with_scripts: a folder the mover does not trust, with no record in it: the move runs' yes
@@ -751,7 +907,7 @@ check 'one notice: the files Mover Tuning moved' 'normal|A total of 3 files' "$(
 synced 'with_scripts in Test Mode: neither Mover Tuning moving first nor the per-share Move moves a file' yes testmode yes
 WRAP=1 run 0
 log_has "$PASS"
-log_has 'Running in Test Mode: find "/mnt/cache/sh" -depth'
+log_has 'Running in Test Mode: find "/mnt/cache/sh" -depth \( -type f -o -type d \)'
 cache_is sh sh/a.txt sh/d sh/d/b.txt
 array_is sh sh/a.txt
 content_is /mnt/user0/sh/a.txt x
@@ -815,12 +971,12 @@ array_is sh sh/a.txt sh/d sh/d/b.txt
 synced 'with_scripts, a soft stop of Mover Tuning moving first: no per-share Move, and the after script still runs' yes
 # a cache:yes share moves oldest first by the second, then by inode: a.txt a minute older moves first on any file system
 touch -d '-1 minute' /mnt/cache/sh/a.txt
-after_first_rsync "touch $SOFT"
+after_first_rsync "touch $STOPFILE"
 WRAP=1 run 1
 log_has 'Soft Stopping requested'
 log_lacks 'Processing sh share'
 cache_is sh sh/d sh/d/b.txt
-gone "$SOFT"
+gone "$STOPFILE"
 scripts_ran before after
 syslog_is "${SCRIPTS_LOG[@]:0:2}" "Mover Tuning: the run before Unraid's move was soft stopped" "${NOT_MOVED/\%s/1}" "${SCRIPTS_LOG[@]:2}"
 
@@ -842,10 +998,49 @@ printf '#!/bin/bash\necho before >>%q\n' "$T/scripts/ran" >"$MT_BEFORE_SCRIPT"
 
 # a pause of with_scripts' own Mover Tuning run follows its rules: a soft stop always wins
 synced 'with_scripts: a pause asked after a soft stop of Mover Tuning moving first is refused' yes
-after_first_rsync "touch $SOFT; $(printf %q "${WS%/*}/age_mover") pause >$T/pause.out 2>&1; true"
+after_first_rsync "touch $STOPFILE; $(printf %q "${WS%/*}/age_mover") pause >$T/pause.out 2>&1; true"
 WRAP=1 run 1
 check 'the pause is refused' 'mover: not moving files' "$(cat "$T/pause.out" 2>&1)"
 log_lacks 'Processing sh share'
+
+# share_mover's argument is the share's name: one that holds or is age_mover names no Mover Tuning run
+for n in storage_mover age_mover; do
+    wrapped "with_scripts, the per-share Move of a share named $n: a pause during its move is taken" yes
+    mv /boot/config/shares/sh.cfg "/boot/config/shares/$n.cfg"
+    mk cache "$n/a.txt"
+    # each side waits 30 s at most, so a broken check fails instead of hanging
+    move_hook "touch $T/inmove; for _ in \$(seq 300); do [ -e $T/go ] && break; sleep 0.1; done"
+    (
+        for _ in $(seq 300); do [ -e "$T/inmove" ] && break; sleep 0.1; done
+        "${WS%/*}/age_mover" pause >"$T/pause.out" 2>&1
+        "${WS%/*}/age_mover" resume >/dev/null 2>&1
+        touch "$T/go"
+    ) &
+    w=$!
+    NAME=$n WRAP=1 run 0
+    wait "$w"
+    move_unhook
+    check 'the pause is taken' 'mover: paused' "$(cat "$T/pause.out" 2>&1)"
+    rm -f "$T/inmove" "$T/go" "$T/pause.out"
+done
+
+# runs from the CLI: through plg's /usr/local/sbin/age_mover link, and as bash age_mover in its folder
+for how in link 'bash in its folder'; do
+    wrapped "a run started from the CLI, $how: a soft stop is taken" yes
+    mkdir -p "$T/sbin"
+    printf '#!/bin/bash\nsleep 30\n' >"$T/sbin/run"
+    chmod 755 "$T/sbin/run"
+    ln -s "$T/sbin/run" "$T/sbin/age_mover"
+    if [ "$how" = link ]; then "$T/sbin/age_mover" & else (cd "$T/sbin" && exec bash age_mover) & fi
+    w=$!
+    echo "$w" >/var/run/mover.pid
+    "${WS%/*}/age_mover" softstop >"$T/softstop.out" 2>&1
+    check 'the soft stop is taken' 'Soft Stop Requested' "$(cat "$T/softstop.out" 2>&1)"
+    check 'the soft stop file is there' yes "$([ -e "$STOPFILE" ] && echo yes || echo no)"
+    kill "$w"
+    wait "$w"
+    rm -rf "${T:?}/sbin" "$T/softstop.out" "$STOPFILE" /var/run/mover.pid
+done
 
 synced 'with_scripts, a stop of Mover Tuning moving first: no per-share Move' yes movefilesTool move
 # shellcheck disable=SC2016 # the hook expands it
@@ -877,6 +1072,7 @@ check 'the run removed the pid file it took' '' "$(ls /var/run/mover.pid 2>/dev/
 cache_is sh sh/a.txt
 unset MOVER_RUN_METHOD
 
-rm -rf "${ROOTS[@]}" /boot/config /var/local/emhttp /var/run/mover.pid /var/run/mover.pid.lock /var/run/mover.with_scripts.pid /usr/local/sbin/mdcmd /etc/unraid-version "${RECORD%/*}" \
-    "${FLASH%/*}" "$UNTRUSTED" "$T/bin/logger" "$T/bin/rsync" "$T/logs" "$SOFT" /usr/local/emhttp/state
+rm -rf "${ROOTS[@]}" /boot/config /var/local/emhttp /var/run/mover.pid /var/run/mover.pid.lock /var/run/mover.with_scripts.pid \
+    /usr/local/sbin/mdcmd "$T/cfg.before" /etc/unraid-version "${RECORD%/*}" "${FLASH%/*}" "$UNTRUSTED" "$T/bin/logger" "$STOPFILE" \
+    "$T/bin/rsync" "$T/logs" /usr/local/emhttp/state
 finish
