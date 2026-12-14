@@ -47,6 +47,16 @@ check "a share right after /./ is kept, one with a space too; the names below it
     "$(cat "$T/zipped/PLUGIN/Logs/Mover_tuning_2026-12-03.log.txt" 2>&1)"
 rm -rf /boot/config/shares
 
+CASE='filelistv = " /mnt/user/My Files/skip.txt ": one path, spaces inside it and around it, as age_mover reads it'
+cp "$PLUGIN/default.cfg" "$CFG"
+sed -i 's|^filelistv=.*|filelistv=" /mnt/user/My Files/skip.txt "|' "$CFG"
+mkdir -p "/mnt/user/My Files"
+echo '/mnt/user/sh/keep.txt' >"/mnt/user/My Files/skip.txt"
+rm -rf "$T/zipped"
+timeout 120 "$PLUGIN/debug_mover" >"$T/debug.out" 2>&1
+check "the skip file list's one line is in the package" 1 "$(grep -vc '^# Warning' "$T/zipped/PLUGIN/mover_ignore.txt" 2>&1)"
+check "no skip file reported missing" 0 "$(grep -c '^# Warning' "$T/zipped/PLUGIN/mover_ignore.txt" 2>&1)"
+
 # pid_case <case> <argv0>: debug_mover with the pid file naming a process of that name; mover_state.txt's stale-pid lines
 pid_case() {
     CASE=$1
@@ -77,6 +87,6 @@ check "mover_state names the hold" "### /var/run/mover.with_scripts.pid: $!" "$H
 hold_case "with_scripts' hold names a process that is no with_scripts" sleep
 check "mover_state says the hold is stale" "### /var/run/mover.with_scripts.pid: $! (stale: no with_scripts runs with that pid)" "$HOLD"
 
-rm -rf /boot/config /boot/logs /mnt/user/logs /mnt/user/skip.txt /usr/local/emhttp/plugins/ca.mover.tuning/debug "$T/zipped" \
-    "$T/bin/zip" "$T/ran" /var/run/mover.pid /var/run/mover.with_scripts.pid
+rm -rf /boot/config /boot/logs /mnt/user/logs /mnt/user/skip.txt "/mnt/user/My Files" /usr/local/emhttp/plugins/ca.mover.tuning/debug \
+    "$T/zipped" "$T/bin/zip" "$T/ran" /var/run/mover.pid /var/run/mover.with_scripts.pid
 finish

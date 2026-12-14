@@ -14,9 +14,10 @@ if [ "${AGE_MOVER_TEST:-}" != 1 ]; then
 fi
 # packages go in only inside a container: AGE_MOVER_TEST=1 on a host must not change its packages
 [ -e /.dockerenv ] || { echo "run.sh: AGE_MOVER_TEST=1 is set outside a container" >&2; exit 2; }
-for c in rsync fuser pgrep gawk runuser useradd xmllint locale-gen php; do
+for c in rsync fuser pgrep gawk runuser useradd xmllint setfattr locale-gen php; do
     command -v "$c" >/dev/null && continue
-    apt-get update -qq && apt-get install -y -qq --no-install-recommends rsync gawk psmisc procps util-linux passwd libxml2-utils locales php-cli >/dev/null || exit 2
+    apt-get update -qq && apt-get install -y -qq --no-install-recommends rsync gawk psmisc procps util-linux passwd libxml2-utils attr locales \
+        php-cli >/dev/null || exit 2
     break
 done
 # test_install.sh and test_dataset_stops.sh write their own /usr/bin/php: the real one runs as MT_PHP, by its own name

@@ -234,6 +234,75 @@ for now in 'auto Auto (read/modify/write)' ' Read/modify/write'; do
     array_is sh sh/s sh/s/1.txt
 done
 
+# within_5s <command>...: the command succeeds within 5 s, tried every 0.1 s
+within_5s() {
+    local i
+    for ((i = 0; i < 50; i++)); do
+        "$@" && return 0
+        sleep 0.1
+    done
+    return 1
+}
+# copy_is <T|on>: the stand-in copy is stopped (T), or there and not stopped (on: R before it waits again, then S)
+copy_is() {
+    local s
+    s=$(ps -o stat= -p "$copy" | cut -c1)
+    case $1 in T) [ "$s" = T ] ;; on) [ -n "$s" ] && [ "$s" != T ] ;; esac
+}
+log_shows() { log | grep -qF -- "$1"; }
+
+# a watcher whose wait never ends before its stop holds nothing, so a Pause would not reach the copy
+begin "a pause during an rsync copy holds the copy within the watcher's seconds, and its stop lets the copy go on"
+# the watchers of runs a case above stopped end within a second of their run
+for ((i = 0; i < 50; i++)); do pgrep -P 1 -f "$0" >/dev/null || break; sleep 0.1; done
+check "no watcher left by an earlier case" "" "$(pgrep -P 1 -f "$0")"
+mkdir -p "$T/copy"
+printf '#!/bin/bash\nsleep 30\n' >"$T/copy/rsync" && chmod 755 "$T/copy/rsync"
+"$T/copy/rsync" >/dev/null 2>&1 &
+copy=$!
+echo $$ >"$PAUSEFILE"
+copyWatchStart rsync 2>"$T/err"
+within_5s copy_is T
+check "the copy is held within 5 s" yes "$(copy_is T && echo yes || echo no)"
+# the watcher stops the copy, then logs it
+within_5s log_shows "Paused: the copy waits for Resume"
+log_has "Paused: the copy waits for Resume"
+copyWatchStop 2>>"$T/err"
+within_5s copy_is on
+check "the stop let the copy go on" yes "$(copy_is on && echo yes || echo no)"
+check "the watcher and its stop printed nothing" "" "$(cat "$T/err")"
+# KILL, its sleep first: a copy still held would keep a TERM pending, and the wait would never end
+pkill -KILL -P "$copy"
+kill -KILL "$copy" 2>/dev/null
+wait "$copy" 2>/dev/null
+rm -rf "$T/copy"
+
+# Unraid's mover stop signals the run alone, which leaves its watcher to see the run end
+begin "a run that ends during an rsync copy ends its copy watcher, which lets the copy it held go on"
+# gone, or a zombie: a container's PID 1 may never reap the orphan
+ended() { local s; s=$(ps -o stat= -p "$1"); [ "${s:0:1}" = Z ] || [ -z "$s" ]; }
+mkdir -p "$T/copy"
+printf '#!/bin/bash\nsleep 30\n' >"$T/copy/rsync" && chmod 755 "$T/copy/rsync"
+"$T/copy/rsync" >/dev/null 2>&1 &
+copy=$!
+echo $$ >"$PAUSEFILE"
+(copyWatchStart rsync && echo "$COPY_WATCH" >"$T/watcher" && exec sleep 30) 2>/dev/null &
+run=$!
+# disowned, so its end by TERM prints nothing
+disown "$run"
+within_5s copy_is T
+check "the copy is held within 5 s" yes "$(copy_is T && echo yes || echo no)"
+kill -TERM "$run"
+w=$(cat "$T/watcher")
+within_5s ended "$w"
+check "the watcher ended within 5 s of the run" yes "$(ended "$w" && echo yes || echo no)"
+within_5s copy_is on
+check "the copy went on" yes "$(copy_is on && echo yes || echo no)"
+pkill -KILL -P "$copy"
+kill -KILL "$copy" 2>/dev/null
+wait "$copy" 2>/dev/null
+rm -rf "$T/copy" "$T/watcher"
+
 # a process pgrep lists can end before its TERM, or between its TERM and CONT: a pid no process can have stands for the
 # first, so no real one is signalled, and a kill that waits after each TERM until its process has gone for the second
 begin "the plugin's stop, listed processes that end before or between its signals"

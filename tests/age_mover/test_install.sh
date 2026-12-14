@@ -8,9 +8,9 @@
 PLG=$(realpath "${PLG:-$HERE/../../plugins/ca.mover.tuning.plg}")
 CFG=/boot/config/plugins/ca.mover.tuning/ca.mover.tuning.cfg
 STANDINS=(/usr/bin/php /usr/local/sbin/update_cron)
-# the step writes under /boot, /usr/local and /var/run, and the test writes /usr/bin/php and /etc/unraid-version: a mount at
-# one (Unraid's flash drive) refuses, and so does a php or update_cron this test did not write
-if ! awk '$5 ~ "^/(boot|usr/local)(/|$)" || $5 ~ "^/(usr(/bin(/php)?)?|var|etc(/unraid-version)?|(var/)?run)$" { exit 1 }' /proc/self/mountinfo; then
+# the step writes under /boot, /usr/local and /var/run, and the test writes /usr/bin/php, /etc/unraid-version and
+# /var/local/emhttp: a mount at one (Unraid's flash drive) refuses, and so does a php or update_cron this test did not write
+if ! awk '$5 ~ "^/(boot|usr/local|var/local/emhttp)(/|$)" || $5 ~ "^/(usr(/bin(/php)?)?|var(/local)?|etc(/unraid-version)?|(var/)?run)$" { exit 1 }' /proc/self/mountinfo; then
     echo "test_install.sh writes Unraid's paths and one is a mount here: start it with tests/age_mover/run.sh" >&2
     exit 2
 fi
@@ -54,13 +54,14 @@ run_step() {
     local eol=$2 rc
     shift 2
     rm -rf /boot/config "$T/install.calls"
+    cp "$PLUGIN/default.cfg" /usr/local/emhttp/plugins/ca.mover.tuning/default.cfg
     mkdir -p "${CFG%/*}"
     printf "%s$eol\n" "$@" >"$CFG"
     [ -z "${SETUP:-}" ] || "$SETUP"
     (cd "$T/cwd" && bash "${STEP:-$T/post_install.sh}") >"$MOVER_LOG" 2>"$T/err"
     rc=$?
     check "the step exited 0" 0 "$rc"
-    check "stderr held nothing" "" "$(cat "$T/err")"
+    check "stderr held only ERR's lines" "${ERR:-}" "$(cat "$T/err")"
     check "the step ran to its end: php and update_cron were called" \
         "$(printf '%s\n' 'php -q /usr/local/emhttp/plugins/ca.mover.tuning/updateCron.php sync' update_cron)" "$(cat "$T/install.calls" 2>/dev/null)"
 }
@@ -73,11 +74,18 @@ cfg_is() {
     check "version is the plg's" "version=\"$VERSION\"" "$(grep '^version=' "$CFG" | tr -d '\r')"
 }
 REMOVING="- Removing the old filename check's settings"
+# default_stamped: default.cfg, which Defaults and an Apply on a config without settings save, has the plg's version
+default_stamped() {
+    local d=/usr/local/emhttp/plugins/ca.mover.tuning/default.cfg
+    check "default.cfg's version is the plg's" "version=\"$VERSION\"" "$(grep '^version=' "$d")"
+    check "default.cfg is otherwise as shipped" "$(grep -v '^version=' "$PLUGIN/default.cfg")" "$(grep -v '^version=' "$d")"
+}
 
 run_step "both keys among other keys" '' 'logging="yes"' 'validateFilenames="yes"' 'movenow="yes"' \
     'invalidFileChars="$ / < > : \" | ? *"' 'version="2026.01.01"' 'movingThreshold="80"' 'freeingThreshold="70"' 'migratedOverrideNo="yes"'
 cfg_is '' 'logging="yes"' 'movenow="yes"' 'movingThreshold="80"' 'freeingThreshold="70"' 'migratedOverrideNo="yes"'
 log_has "$REMOVING"
+default_stamped
 
 run_step "a CRLF file" '\r' 'logging="yes"' 'invalidFileChars="*"' 'movenow="yes"' 'validateFilenames="no"' 'version="2026.01.01"' \
     'movingThreshold="80"' 'freeingThreshold="70"' 'migratedOverrideNo="yes"'
@@ -154,6 +162,118 @@ log_has "$MIGRATED"
 run_step "Unraid's schedule, a spaced blank moverTuneCron" '' 'logging="yes"' ' moverTuneCron = ""' 'version="2026.01.01"' \
     'movingThreshold="80"' 'freeingThreshold="70"' 'migratedOverrideNo="yes"'
 cfg_is '' 'logging="yes"' ' moverTuneCron = ""' 'movingThreshold="80"' 'freeingThreshold="70"' 'migratedOverrideNo="yes"'
+log_lacks "$MIGRATED"
+
+# mv_refuses KEY: mv, as on a flash that refuses, fails for a config that would hold KEY
+mv_refuses() {
+    # shellcheck disable=SC2016 # the stand-in expands its own arguments
+    printf '#!/bin/bash\nif [ "${*: -1}" = %q ] && grep -q "^%s=" "${@: -2:1}"; then\n    echo "mv: cannot move: Read-only file system" >&2\n    exit 1\nfi\nexec %q "$@"\n' \
+        "$CFG" "$1" "$(command -v mv)" >"$T/bin/mv" && chmod 755 "$T/bin/mv"
+}
+mv_refuses moverTuneCron
+ERR="mv: cannot move: Read-only file system" run_step "Unraid's schedule, moverTuneCron cannot be saved" '' 'logging="yes"' 'version="2026.01.01"' \
+    'movingThreshold="80"' 'freeingThreshold="70"' 'migratedOverrideNo="yes"'
+rm -f "$T/bin/mv"
+cfg_is '' 'logging="yes"' 'movingThreshold="80"' 'freeingThreshold="70"' 'migratedOverrideNo="yes"'
+check "no retirement marker" absent "$([ -e "${CFG%/*}/retire.unraid.schedule" ] && echo present || echo absent)"
+log_has "moverTuneCron could not be saved, so mover.cron stays as it is: the next install or update migrates it again."
+log_lacks "mover.cron becomes mover.cron.old"
+unset SETUP
+rm -rf /var/local/emhttp
+
+run_step "a threshold line from before movingThreshold" '' 'logging="yes"' 'version="2026.01.01"' 'threshold="80"' 'migratedOverrideNo="yes"'
+cfg_is '' 'logging="yes"' 'movingThreshold="80"' 'migratedOverrideNo="yes"' 'freeingThreshold="80"'
+log_has "- Updating movingThreshold"
+
+# a share override saved before Use global existed, and a config without the marker that says it was migrated
+old_override() {
+    mkdir -p "${CFG%/*}/shareOverrideConfig" &&
+        printf '%s\n' 'moverOverride="yes"' 'sizef="no"' 'filelistf=no' 'age="no"' >"${CFG%/*}/shareOverrideConfig/sh.cfg"
+}
+SETUP=old_override
+run_step "an override saved before Use global" '' 'logging="yes"' 'version="2026.01.01"' 'movingThreshold="80"' 'freeingThreshold="70"'
+cfg_is '' 'logging="yes"' 'movingThreshold="80"' 'freeingThreshold="70"' 'migratedOverrideNo="yes"'
+check "the override: its No keys now Use global, age kept" "$(printf '%s\n' 'moverOverride="yes"' 'sizef=""' 'filelistf=' 'age="no"')" \
+    "$(cat "${CFG%/*}/shareOverrideConfig/sh.cfg")"
+log_has "- Share override sh: sizef filelistf now Use global (was No, which followed the global setting)"
+
+# sed, as on a flash that refuses: fails for the override alone
+OVERRIDE=${CFG%/*}/shareOverrideConfig/sh.cfg
+# shellcheck disable=SC2016 # the stand-in expands its own arguments
+printf '#!/bin/bash\n[ "${*: -1}" != %q ] || { echo "sed: cannot rename %s: Read-only file system" >&2; exit 4; }\nexec %q "$@"\n' \
+    "$OVERRIDE" "$OVERRIDE" "$(command -v sed)" >"$T/bin/sed" && chmod 755 "$T/bin/sed"
+ERR="sed: cannot rename $OVERRIDE: Read-only file system" run_step "an override saved before Use global that cannot be changed" '' \
+    'logging="yes"' 'version="2026.01.01"' 'movingThreshold="80"' 'freeingThreshold="70"'
+rm -f "$T/bin/sed"
+cfg_is '' 'logging="yes"' 'movingThreshold="80"' 'freeingThreshold="70"' 'migratedOverrideNo="yes"'
+check "the override as it was" "$(printf '%s\n' 'moverOverride="yes"' 'sizef="no"' 'filelistf=no' 'age="no"')" "$(cat "$OVERRIDE")"
+log_has "- Share override sh: sizef filelistf could not be changed to Use global, so they now mean No instead of following the global setting: set Use global on the share's settings to restore that"
+
+NOLOCK="cfg_locked: the config lock $T/none/cfg.lock cannot be opened"
+ERR=$(printf '%s\n' "$NOLOCK" "$NOLOCK" "$NOLOCK") MT_CFG_LOCK=$T/none/cfg.lock run_step "an override saved before Use global, the config lock not opened" '' \
+    'logging="yes"' 'version="2026.01.01"' 'movingThreshold="80"' 'freeingThreshold="70"'
+check "the config as it was, no marker" "$(printf '%s\n' 'logging="yes"' 'version="2026.01.01"' 'movingThreshold="80"' 'freeingThreshold="70"')" "$(cat "$CFG")"
+check "the override as it was" "$(printf '%s\n' 'moverOverride="yes"' 'sizef="no"' 'filelistf=no' 'age="no"')" "$(cat "$OVERRIDE")"
+log_has "- The share overrides were not checked for a No that followed the global setting: the next install checks them."
+log_has "Error: /usr/local/emhttp/plugins/ca.mover.tuning/default.cfg could not be given version $VERSION, so Defaults, and an Apply on a config without settings, save an older one."
+
+mv_refuses migratedOverrideNo
+ERR="mv: cannot move: Read-only file system" run_step "an override saved before Use global, the marker cannot be saved" '' \
+    'logging="yes"' 'version="2026.01.01"' 'movingThreshold="80"' 'freeingThreshold="70"'
+rm -f "$T/bin/mv"
+cfg_is '' 'logging="yes"' 'movingThreshold="80"' 'freeingThreshold="70"'
+check "the override: its No keys now Use global" "$(printf '%s\n' 'moverOverride="yes"' 'sizef=""' 'filelistf=' 'age="no"')" "$(cat "$OVERRIDE")"
+log_has "- migratedOverrideNo could not be saved, so the next install changes the share overrides' No settings to Use global again."
+unset SETUP
+
+run_step "a config of one version line, as a bug in 2024 left it, is written anew" '' 'version="2024.07.29.b"'
+cfg_is '' 'logging="yes"' 'movenow="yes"' 'migratedOverrideNo="yes"'
+log_has "Creating file $CFG with default configuration."
+
+# a first install has no config: cfg_state's missing, not set by the step as above, has it write one
+first_install() { rm "$CFG"; }
+SETUP=first_install run_step "no config, as on a first install, is written" ''
+cfg_is '' 'logging="yes"' 'movenow="yes"' 'migratedOverrideNo="yes"'
+check "testmode is off" 'testmode="no"' "$(grep '^testmode=' "$CFG")"
+log_has "Creating file $CFG with default configuration."
+log_lacks "Error: $CFG"
+
+# what a crash during a write can leave, or a failing flash, beside an override saved before Use global and Unraid's
+# schedule: the step changes none of them, and the run and the settings page refuse the config
+NO_OVERRIDE_CHANGE=$(printf '%s\n' 'moverOverride="yes"' 'sizef="no"' 'filelistf=no' 'age="no"')
+# left_alone <bytes, as od -c shows them> <why>: the config, the override and Unraid's schedule as they were, and the line that says so
+left_alone() {
+    check "the config as it was" "$1" "$(od -An -c "$CFG" 2>&1 | tr -s ' \n' ' ')"
+    check "the override as it was" "$NO_OVERRIDE_CHANGE" "$(cat "$OVERRIDE")"
+    check "no retirement marker" absent "$([ -e "${CFG%/*}/retire.unraid.schedule" ] && echo present || echo absent)"
+    log_has "Error: $CFG $2, so it is left as it is and Mover Tuning moves nothing: see its settings page."
+    log_lacks "Updating config file"
+    log_lacks "Creating file"
+    log_lacks "$MIGRATED"
+}
+# crashed: the config as CRASHED leaves it (printf %b text, or nul, or eio), beside the override and Unraid's schedule
+crashed() {
+    old_override && old_schedule || return
+    case $CRASHED in
+    nul) head -c 4096 /dev/zero >"$CFG" ;;
+    eio) rm "$CFG" && ln -s /proc/self/mem "$CFG" ;;
+    *) printf '%b' "$CRASHED" >"$CFG" ;;
+    esac
+}
+SETUP=crashed
+CRASHED='' run_step "an empty config" ''
+left_alone '' 'holds no settings'
+default_stamped
+CRASHED=nul run_step "a config of NUL bytes" ''
+left_alone "$(head -c 4096 /dev/zero | od -An -c | tr -s ' \n' ' ')" 'holds no settings'
+CRASHED='\n' run_step "a config of one blank line, which is not one from 2024" ''
+left_alone ' \n ' 'holds no settings'
+CRASHED=eio run_step "a config that cannot be read" ''
+check "the config is still the link" /proc/self/mem "$(readlink "$CFG")"
+check "the override as it was" "$NO_OVERRIDE_CHANGE" "$(cat "$OVERRIDE")"
+check "no retirement marker" absent "$([ -e "${CFG%/*}/retire.unraid.schedule" ] && echo present || echo absent)"
+log_has "Error: $CFG cannot be read, so it is left as it is and Mover Tuning moves nothing: see its settings page."
+log_lacks "Updating config file"
 log_lacks "$MIGRATED"
 unset SETUP
 rm -rf /var/local/emhttp
@@ -264,7 +384,8 @@ check "the copies' folder is gone" no "$([ -e "${FLASH%/*}" ] && echo yes || ech
 
 mkdir -p "${FLASH%/*}"
 : >"${FLASH%/*}/other"
-run_remove "the remove step keeps the copies' folder on the flash drive when it holds another file"
+: >"$FLASH"
+run_remove "the remove step deletes the copy on the flash drive and keeps its folder when it holds another file"
 check "the other file stays" other "$(ls -A "${FLASH%/*}")"
 rm -rf "${FLASH%/*}"
 

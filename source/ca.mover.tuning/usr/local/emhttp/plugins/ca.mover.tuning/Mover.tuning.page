@@ -12,10 +12,16 @@ $vars = @parse_ini_file("/var/local/emhttp/var.ini") ?: [];
 $plugin = 'ca.mover.tuning';
 $config_file = '/boot/config/plugins/' . $plugin . '/' . $plugin . '.cfg';
 $config_default_file = '/usr/local/emhttp/plugins/' . $plugin . '/default.cfg';
-$cfg = parse_plugin_cfg($plugin);
+require_once '/usr/local/emhttp/plugins/ca.mover.tuning/cfg.php';
+$cfg = mt_cfg(MT_DEFAULT_CFG, MT_SAVED_CFG, $savedCfg);
 require_once '/usr/local/emhttp/plugins/ca.mover.tuning/logFiles.php';
 require_once '/usr/local/emhttp/plugins/ca.mover.tuning/cronSchedule.php';
 require_once '/usr/local/emhttp/plugins/ca.mover.tuning/perShareMover.php';
+echo mt_cfg_notice($savedCfg, $config_file, [
+  'unreadable' => _('Error: %s cannot be read, so Mover Tuning moves nothing, and Apply cannot save these settings, which show the defaults.'),
+  'missing' => _('Error: %s does not exist, so Mover Tuning moves nothing until Apply saves these settings, which show the defaults.'),
+  'empty' => _('Error: %s holds no settings, so Mover Tuning moves nothing until Apply saves these settings, which show the defaults.'),
+]);
 $moverLogFiles = array_keys(moverLogFiles($cfg));
 $advancedSettings =  ($cfg['advancedSettings'] != "yes") ? "no" : "yes";
 $advancedFilters =  ($cfg['advancedFilters'] != "yes") ? "no" : "yes";
@@ -571,6 +577,7 @@ if (localStorage.getItem(newYearSeasonKey) === 'yes') {
 <div class='moverUpdate'></div>
 <form markdown="1" method="POST" action="/update.php" target="progressFrame" onsubmit="mtDefaultLogFolder(this);mtEscapeQuotes(this);">
 <input type="hidden" name="#file" value="<?=$plugin?>/<?=$plugin?>.cfg">
+<input type="hidden" name="#include" value="plugins/ca.mover.tuning/cfgKeys.php">
 <!-- update.php runs this once it has saved the settings, so updateCron.php reads the saved values -->
 <input type="hidden" name="#command" value="/plugins/<?=$plugin?>/updateCron.php">
 <input type="hidden" name="#arg[1]" value="apply">
@@ -1389,6 +1396,7 @@ _(Rebalance shares)_:
 <?=mk_option($cfg['rebalanceShares'],"run-once",_('Run once'))?>
 <?=mk_option($cfg['rebalanceShares'],"yes",_('Yes'))?>
 </select>
+<input type='hidden' name='#loaded[rebalanceShares]' value='<?=htmlspecialchars($cfg['rebalanceShares'] ?? '', ENT_QUOTES)?>'>
 
 <blockquote class="inline_help">
 :mover_tune_rebalanceshares_plug:
@@ -1405,6 +1413,7 @@ _(Resynchronize all Primary files to Secondary)_:
 <?=mk_option($cfg['resynchronizeCache'],"yes",_('Yes'))?>
 </select>
 <input type='hidden' name='resynchronizeCache' value='no' disabled>
+<input type='hidden' name='#loaded[resynchronizeCache]' value='<?=htmlspecialchars($cfg['resynchronizeCache'] ?? '', ENT_QUOTES)?>'>
 
 <blockquote class="inline_help">
 :mover_tune_resynchronizecache_plug:
@@ -1419,6 +1428,7 @@ _(Remove stale copies on Secondary)_:
 <?=mk_option($cfg['removeStaleCopies'],"run-once",_('Run once'))?>
 <?=mk_option($cfg['removeStaleCopies'],"yes",_('Yes'))?>
 </select>
+<input type='hidden' name='#loaded[removeStaleCopies]' value='<?=htmlspecialchars($cfg['removeStaleCopies'] ?? '', ENT_QUOTES)?>'>
 
 <blockquote class="inline_help">
 :mover_tune_removestalecopies_plug:
@@ -1432,7 +1442,7 @@ _(Remove stale copies on Secondary)_:
 
 &nbsp;
 : <span class="buttons-spaced">
-    <input type="submit" name="#apply" value="_(Apply)_" id='Apply'>
+    <input type="submit" name="#apply" value="_(Apply)_" id='Apply'<?=mt_apply_lock($savedCfg)?>>
     <input type="button" id="DONE" value="_(Done)_" onclick="done()">
     <input type="button" id="Defaults" value="_(Defaults)_" onclick="resetDefaults()">
 <?if ($showMoverButton):?>

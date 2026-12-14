@@ -1,37 +1,10 @@
 #!/bin/bash
+# shellcheck disable=SC2034 # the settings set here are read by age_mover's functions, sourced from funcs.sh
 # The sync record: the real decideMoveActions syncs a kept file whose copy the record lacks, whatever its date, and the real
 # processTheMoves notes each copy and move it verified.
 . "$(dirname "$0")/lib.sh"
 . "$(dirname "$0")/record_lib.sh"
 
-# before every case's lastCacheSync, so the date rule alone syncs none of the files given it; nanoseconds as a real file has
-OLD="2020-01-01 00:00:00.123456789"
-MARK=1767323045
-
-# plan [share/path]...: decideMoveActions on these /mnt/cache rows of share sh, which keeps them and syncs from MARK; RULES,
-# TIME (each file's list time, as a change or access time) and SHARESYNC (its own Synchronize) override the defaults
-plan() {
-    local p m s n i y
-    FILTERED_FILELIST=$T/filtered HELD_FILELIST=$T/held overrideFlag=0
-    : >"$HELD_FILELIST"
-    {
-        echo 'PRIMARYSTORAGENAME|SECONDARYSTORAGENAME|SHARENAME|SHAREUSECACHE|MODIFYTIME|PRIMARYSIZETHRESH|POOLUSED|FILESIZE|MTIME|NBLINKS|INODE|FILETYPE|FILEPATH'
-        for p; do
-            read -r m s n i < <(stat -c '%Y %s %h %d:%i' "/mnt/cache/$p")
-            y=f
-            [ ! -d "/mnt/cache/$p" ] || y=d
-            printf 'cache|user0|sh|yes|%s|0|0|%s|%s|%s|%s|%s|/mnt/cache/%s\n' "${TIME:-$m}" "$s" "$m" "$n" "$i" "$y" "$p"
-        done
-    } >"$FILTERED_FILELIST"
-    SHARE_PLAN_RULES=${RULES:-"sh|1|0|0|0|0|%T@"} SHARE_SYNC_SETTINGS="${SHARESYNC:-$SYNCHRONIZECACHE}|$MARK|sh"$'\n'
-    decideMoveActions >/dev/null 2>"$T/plan.err"
-    check "decideMoveActions wrote nothing on stderr" "" "$(cat "$T/plan.err")"
-}
-# actions <expected>: each row's action and path, as the planner wrote them
-actions() {
-    check "the planner's actions" "$1" "$(awk -F'|' 'NR > 1 { p = $15; for (i = 16; i <= NF; i++) p = p "|" $i; print $11 ": " p }' "$MOVER_ACTIONLIST")"
-}
-old() { local p; for p; do touch -d "$OLD" "/mnt/cache/$p"; done; }
 # marked yes|no: whether the record's folder is marked as found untrusted
 marked() { check "the folder's mark is there: $1" "$1" "$([ -e "$SYNC_RECORD_UNTRUSTED" ] && echo yes || echo no)"; }
 
@@ -43,6 +16,8 @@ cp -a /mnt/cache/sh/r/new.txt /mnt/user0/sh/r/old.txt
 line_of sh/r/old.txt >"$SYNC_RECORD"
 plan sh/r/new.txt
 actions "sync unrecorded from primary: sh/r/new.txt"
+counter TOTALFILES 1
+counter TOTALPRIMARYSIZE 2
 run_moves
 cache_is sh sh/r sh/r/new.txt
 array_is sh sh/r sh/r/new.txt sh/r/old.txt
@@ -81,6 +56,100 @@ counter REMAINING_CACHE_FILES 0
 ELAPSED_TIME=' 1 sec' reportTotals
 notices "$(printf '%s\n' 'normal|No files were moved/synced by Mover Tuning plugin. Elapsed time:  1 sec' \
     'warning|1 files were not synchronized: something else is already in their place or on their way on the secondary storage. If Mover Tuning logs its actions, its log shows what is in the way, for up to 100 names a run.')"
+
+begin "a file that arrives in its place on the secondary storage while it is copied keeps that place" synchronizeCache yes
+mk cache sh/c.txt
+old sh/c.txt
+plan sh/c.txt
+actions "sync unrecorded from primary: sh/c.txt"
+# a stand-in rsync that writes another file at the name before the real one copies
+printf '#!/bin/bash\nmkdir -p /mnt/user0/sh && printf "arrived\\n" >/mnt/user0/sh/c.txt\nexec %q "$@"\n' \
+    "$(PATH=${PATH#"$T/bin:"} command -v rsync)" >"$T/bin/rsync"
+chmod 755 "$T/bin/rsync"
+hash -r
+run_moves
+cache_is sh sh/c.txt
+array_is sh sh/c.txt
+check "the file that arrived keeps its content" arrived "$(cat /mnt/user0/sh/c.txt)"
+log_has 'Not synchronized: something else arrived at "/mnt/user0/sh/c.txt" as it was copied; move it aside to synchronize "/mnt/cache/sh/c.txt"'
+recorded
+counter SYNCCONFLICTFILES 1
+counter NOTMOVEDFILES 0
+counter MOVEDFILES 0
+counter SYNCFAILED 0
+
+begin "a file that arrives in its place while it is copied and cannot be put back is named with its kept name, and nothing is recorded" \
+    synchronizeCache yes
+mk cache sh/c.txt
+old sh/c.txt
+plan sh/c.txt
+printf '#!/bin/bash\nmkdir -p /mnt/user0/sh && printf "arrived\\n" >/mnt/user0/sh/c.txt\nexec %q "$@"\n' \
+    "$(PATH=${PATH#"$T/bin:"} command -v rsync)" >"$T/bin/rsync"
+# as on a disk gone read-only after the copy
+printf '#!/bin/bash\ncase "$*" in *.ca.mover.tuning.kept*) echo "mv: cannot move: Read-only file system" >&2; exit 1 ;; esac\nexec %q "$@"\n' \
+    "$(PATH=${PATH#"$T/bin:"} command -v mv)" >"$T/bin/mv"
+chmod 755 "$T/bin/rsync" "$T/bin/mv"
+hash -r
+run_moves
+rm -f "$T/bin/mv"
+hash -r
+check "the file that arrived keeps its content under its kept name" arrived "$(cat /mnt/user0/sh/c.txt.ca.mover.tuning.kept*)"
+log_has 'Not synchronized: something else arrived at "/mnt/user0/sh/c.txt" as it was copied, and could not be put back from "/mnt/user0/sh/c.txt.ca.mover.tuning.kept'
+log_has 'mv: cannot move: Read-only file system'
+recorded
+counter SYNCCONFLICTFILES 1
+counter MOVEDFILES 0
+counter SYNCFAILED 0
+
+begin "an unrecorded sync gives the folders it copies into their source's dates, as a sync by date does" synchronizeCache yes
+mk cache sh/n/f.txt
+old sh/n/f.txt
+touch -d 2019-06-01 /mnt/cache/sh/n /mnt/cache/sh
+mkdir -p /mnt/user0/sh
+touch -d 2018-01-01 /mnt/user0/sh
+plan sh/n/f.txt
+actions "sync unrecorded from primary: sh/n/f.txt"
+run_moves
+check "the folder the sync made has its source's date" "$(stat -c %y /mnt/cache/sh/n)" "$(stat -c %y /mnt/user0/sh/n 2>&1)"
+check "the folder already there takes its source's date" "$(stat -c %y /mnt/cache/sh)" "$(stat -c %y /mnt/user0/sh 2>&1)"
+recorded user0/sh/n/f.txt
+counter SYNCFAILED 0
+
+begin "a hardlink group's separate copies on the secondary storage become one file, with no copy kept aside" synchronizeCache yes
+mk cache sh/h/a.txt
+old sh/h/a.txt
+ln /mnt/cache/sh/h/a.txt /mnt/cache/sh/h/b.txt
+copy_of sh/h/a.txt sh/h/b.txt
+plan sh/h/a.txt sh/h/b.txt
+actions "sync unrecorded from primary: sh/h/a.txt
+sync unrecorded from primary: sh/h/b.txt"
+run_moves
+array_is sh sh/h sh/h/a.txt sh/h/b.txt
+check "the copies are one file" "$(stat -c %i /mnt/user0/sh/h/a.txt)" "$(stat -c %i /mnt/user0/sh/h/b.txt)"
+recorded user0/sh/h/a.txt user0/sh/h/b.txt
+log_lacks 'arrived'
+counter SYNCCONFLICTFILES 0
+counter SYNCFAILED 0
+
+begin "a hardlink group's separate copies on the secondary storage, with a name too long to take the kept suffix, become one file" \
+    synchronizeCache yes
+# 80 characters, 240 bytes
+n=$(printf '\xe6\x96\x87%.0s' {1..80})
+mk cache "sh/h/$n"
+old "sh/h/$n"
+ln "/mnt/cache/sh/h/$n" /mnt/cache/sh/h/b.txt
+copy_of "sh/h/$n" sh/h/b.txt
+plan "sh/h/$n" sh/h/b.txt
+actions "sync unrecorded from primary: sh/h/$n
+sync unrecorded from primary: sh/h/b.txt"
+# a locale whose lengths count characters
+LC_ALL=C.UTF-8
+run_moves
+unset LC_ALL
+check "the copies are one file" "$(stat -c %i "/mnt/user0/sh/h/$n")" "$(stat -c %i /mnt/user0/sh/h/b.txt)"
+recorded "user0/sh/h/$n" user0/sh/h/b.txt
+counter SYNCFAILED 0
+counter TOOLERRORFILES 0
 
 begin "a folder in its place on the secondary storage, which a direct write can leave, is left as it is" synchronizeCache yes
 mk cache sh/c.txt
@@ -358,6 +427,119 @@ old sh/n.txt
 SHARESYNC=yes plan sh/n.txt
 actions "sync unrecorded from primary: sh/n.txt"
 
+begin "a share's own Synchronize on under a global off reaches the planner from the share loop" synchronizeCache no
+CFGPATH=$T/shares FILTERED_FILELIST=$T/filtered overrideFlag=0
+mkdir -p "$CFGPATH" "$MOVERTUNING_OVERRIDE_CFGFOLDER"
+printf '%s\n' 'shareUseCache="yes"' 'shareCachePool="cache"' >"$CFGPATH/sh.cfg"
+printf '%s\n' 'moverOverride="yes"' 'synchronizeCache="yes"' "lastCacheSync=\"$MARK\"" >"$MOVERTUNING_OVERRIDE_CFGFOLDER/sh.cfg"
+mk cache sh/n.txt
+old sh/n.txt
+createFilteredFilelist >/dev/null 2>"$T/loop.err"
+check "the share loop wrote nothing on stderr" "" "$(cat "$T/loop.err")"
+# the global settings (Synchronize No) again, so only the share's row can say Yes
+getMoverSettings "$MOVERTUNINGCFGFILE" >/dev/null 2>&1
+SYNCROWS=$SHARE_SYNC_SETTINGS plan sh/n.txt
+actions "sync unrecorded from primary: sh/n.txt"
+rm -rf "$CFGPATH" "$MOVERTUNING_OVERRIDE_CFGFOLDER"
+
+begin "a share's own Synchronize off under a global on reaches the planner from the share loop" synchronizeCache yes
+CFGPATH=$T/shares FILTERED_FILELIST=$T/filtered overrideFlag=0
+mkdir -p "$CFGPATH" "$MOVERTUNING_OVERRIDE_CFGFOLDER"
+printf '%s\n' 'shareUseCache="yes"' 'shareCachePool="cache"' >"$CFGPATH/sh.cfg"
+printf '%s\n' 'moverOverride="yes"' 'synchronizeCache="no"' >"$MOVERTUNING_OVERRIDE_CFGFOLDER/sh.cfg"
+mk cache sh/n.txt
+old sh/n.txt
+createFilteredFilelist >/dev/null 2>"$T/loop.err"
+check "the share loop wrote nothing on stderr" "" "$(cat "$T/loop.err")"
+# the global settings (Synchronize Yes) again, so only the share's row can say No
+getMoverSettings "$MOVERTUNINGCFGFILE" >/dev/null 2>&1
+SYNCROWS=$SHARE_SYNC_SETTINGS plan sh/n.txt
+actions "keep on primary: sh/n.txt"
+rm -rf "$CFGPATH" "$MOVERTUNING_OVERRIDE_CFGFOLDER"
+
+begin "a share's own access time setting reaches the planner from the share loop: a recorded copy of the same size stays" \
+    synchronizeCache yes
+CFGPATH=$T/shares FILTERED_FILELIST=$T/filtered overrideFlag=0
+mkdir -p "$CFGPATH" "$MOVERTUNING_OVERRIDE_CFGFOLDER"
+printf '%s\n' 'shareUseCache="yes"' 'shareCachePool="cache"' >"$CFGPATH/sh.cfg"
+printf '%s\n' 'moverOverride="yes"' 'synchronizeCache="yes"' 'atime="yes"' "lastCacheSync=\"$MARK\"" >"$MOVERTUNING_OVERRIDE_CFGFOLDER/sh.cfg"
+mk cache sh/k.txt
+old sh/k.txt
+copy_of sh/k.txt
+mkdir -p "$T/record"
+line_of sh/k.txt >"$SYNC_RECORD"
+createFilteredFilelist >/dev/null 2>"$T/loop.err"
+check "the share loop wrote nothing on stderr" "" "$(cat "$T/loop.err")"
+# the global settings (access time off) again, so only the share's row can say the list holds access times
+getMoverSettings "$MOVERTUNINGCFGFILE" >/dev/null 2>&1
+SYNCROWS=$SHARE_SYNC_SETTINGS TIME=$(date -d 2021-01-01 +%s) plan sh/k.txt
+actions "keep on primary: sh/k.txt"
+rm -rf "$CFGPATH" "$MOVERTUNING_OVERRIDE_CFGFOLDER"
+
+begin "a share whose secondary storage is a pool records its copy by the pool's name, and the next run keeps it" synchronizeCache yes
+mk cache sh/k.txt
+old sh/k.txt
+SECONDARY=other plan sh/k.txt
+actions "sync unrecorded from primary: sh/k.txt"
+run_moves
+content_is /mnt/other/sh/k.txt x
+recorded other/sh/k.txt
+SECONDARY=other plan sh/k.txt
+actions "keep on primary: sh/k.txt"
+
+for mode in no yes; do
+    begin "an unrecorded sync finds no conflict where an earlier row put a matching copy in its place, Test Mode $mode" \
+        synchronizeCache yes testmode $mode
+    mk cache sh/f.txt
+    mkdir -p /mnt/other/sh /mnt/user0/sh
+    cp -p /mnt/cache/sh/f.txt /mnt/other/sh/f.txt
+    # smaller: the unattended move replaces it
+    printf 'o' >/mnt/user0/sh/f.txt
+    { row 'move unattended to secondary' f sh/f.txt; row 'sync unrecorded from primary' f sh/f.txt; } | list
+    run_moves
+    log_lacks 'Not synchronized'
+    counter SYNCCONFLICTFILES 0
+done
+
+begin "with a share's own access time setting on, the sync still goes by modification time: a file written since the sync mark syncs" \
+    synchronizeCache yes
+CFGPATH=$T/shares FILTERED_FILELIST=$T/filtered HELD_FILELIST=$T/held overrideFlag=0
+mkdir -p "$CFGPATH" "$MOVERTUNING_OVERRIDE_CFGFOLDER"
+: >"$HELD_FILELIST"
+printf '%s\n' 'shareUseCache="yes"' 'shareCachePool="cache"' >"$CFGPATH/sh.cfg"
+printf '%s\n' 'moverOverride="yes"' 'synchronizeCache="yes"' 'atime="yes"' "lastCacheSync=\"$MARK\"" >"$MOVERTUNING_OVERRIDE_CFGFOLDER/sh.cfg"
+mk cache sh/k.txt
+copy_of sh/k.txt
+mkdir -p "$T/record"
+line_of sh/k.txt >"$SYNC_RECORD"
+# written after the mark, its size unchanged; last read before it
+touch -m /mnt/cache/sh/k.txt
+touch -a -d "$OLD" /mnt/cache/sh/k.txt
+createFilteredFilelist >/dev/null 2>"$T/loop.err"
+check "the share loop wrote nothing on stderr" "" "$(cat "$T/loop.err")"
+getMoverSettings "$MOVERTUNINGCFGFILE" >/dev/null 2>&1
+decideMoveActions >/dev/null 2>"$T/plan.err"
+check "decideMoveActions wrote nothing on stderr" "" "$(cat "$T/plan.err")"
+actions "sync from primary: sh/k.txt"
+rm -rf "$CFGPATH" "$MOVERTUNING_OVERRIDE_CFGFOLDER"
+
+begin "a share's age filter decides moves only: a file the record lacks syncs while younger than the filter's days" \
+    synchronizeCache yes
+CFGPATH=$T/shares FILTERED_FILELIST=$T/filtered HELD_FILELIST=$T/held overrideFlag=0
+mkdir -p "$CFGPATH" "$MOVERTUNING_OVERRIDE_CFGFOLDER"
+: >"$HELD_FILELIST"
+printf '%s\n' 'shareUseCache="yes"' 'shareCachePool="cache"' >"$CFGPATH/sh.cfg"
+printf '%s\n' 'moverOverride="yes"' 'synchronizeCache="yes"' 'age="yes"' 'daysold="5"' "lastCacheSync=\"$MARK\"" \
+    >"$MOVERTUNING_OVERRIDE_CFGFOLDER/sh.cfg"
+mk cache sh/y.txt
+createFilteredFilelist >/dev/null 2>"$T/loop.err"
+check "the share loop wrote nothing on stderr" "" "$(cat "$T/loop.err")"
+getMoverSettings "$MOVERTUNINGCFGFILE" >/dev/null 2>&1
+decideMoveActions >/dev/null 2>"$T/plan.err"
+check "decideMoveActions wrote nothing on stderr" "" "$(cat "$T/plan.err")"
+actions "sync from primary: sh/y.txt"
+rm -rf "$CFGPATH" "$MOVERTUNING_OVERRIDE_CFGFOLDER"
+
 begin "a record that cannot be read or updated: the run syncs by date only and records nothing" synchronizeCache yes
 mk cache sh/u.txt sh/v.txt
 old sh/u.txt
@@ -370,6 +552,37 @@ sync from primary: sh/v.txt"
 run_moves
 array_is sh sh/v.txt
 log_lacks 'sync record'
+
+begin "a record that cannot be read gives its warning as a notice too, with logging off" synchronizeCache yes
+mk cache sh/u.txt
+: >"$T/record"
+LOGLEVEL=0 plan sh/u.txt
+log_lacks 'cannot read or update the sync record'
+notices "warning|Warning: cannot read or update the sync record \"$SYNC_RECORD\": this run does not use it to pick files, and records nothing"
+
+# TOTALS_DUE as start() sets it for a run
+begin "with Notify set to Moved Only, a record that cannot be read gives its notice with the totals of a run that moves something" \
+    synchronizeCache yes notify movedOnly
+mk cache sh/u.txt
+: >"$T/record"
+TOTALS_DUE=yes
+LOGLEVEL=0 plan sh/u.txt
+notices ""
+LOGLEVEL=0 run_moves
+counter MOVEDFILES 1
+ELAPSED_TIME=' 1 sec' reportTotals
+notices "$(printf '%s\n' "warning|Warning: cannot read or update the sync record \"$SYNC_RECORD\": this run does not use it to pick files, and records nothing" \
+    "normal|A total of 1 files and 0 folders representing $(bytes_to_human "$(stat -c %s /mnt/cache/sh/u.txt)") were successfully moved/synced by Mover Tuning plugin. Elapsed time:  1 sec")"
+
+begin "with Notify set to Moved Only, a record that cannot be read gives no notice in a run that moves nothing" \
+    synchronizeCache yes notify movedOnly
+: >"$T/record"
+TOTALS_DUE=yes
+plan
+log_has 'Warning: cannot read or update the sync record'
+run_moves
+ELAPSED_TIME=' 1 sec' reportTotals
+notices ""
 
 begin "a record folder that is a link, or not the run's own, is never written through" synchronizeCache yes
 mk cache sh/u.txt
@@ -428,13 +641,35 @@ counter VANISHEDFILES 1
 begin "a change that cannot be noted stops the notes for the rest of the run, and the syncs go on" synchronizeCache yes
 mk cache sh/p/1.txt sh/p/2.txt
 plan sh/p/1.txt sh/p/2.txt
-# a folder where the changes file goes
+# a folder where the changes file goes, taken away by the first rsync after the warning: a later note could then be written
 mkdir -p "$SYNC_RECORD.changes"
+# shellcheck disable=SC2016 # the stand-in expands its own $$, $@ and $?
+printf '#!/bin/bash\nprintf hook >/proc/$$/comm\n%q "$@"\nrc=$?\n! grep -qF %q %q || rmdir %q 2>/dev/null\nexit $rc\n' \
+    "$(PATH=${PATH#"$T/bin:"} command -v rsync)" "records nothing more" "$MOVER_LOG" "$SYNC_RECORD.changes" >"$T/bin/rsync"
+chmod 755 "$T/bin/rsync"
 run_moves
 array_is sh sh/p sh/p/1.txt sh/p/2.txt
 log_count 1 "Warning: cannot write to \"$SYNC_RECORD.changes\": this run records nothing more in the sync record"
+check "the folder in the changes file's place was taken away" no "$([ -d "$SYNC_RECORD.changes" ] && echo yes || echo no)"
+check "no note was written after the failed one" no "$([ -e "$SYNC_RECORD.changes" ] && echo yes || echo no)"
 check "no record" no "$([ -e "$SYNC_RECORD" ] && echo yes || echo no)"
 counter SYNCFAILED 0
+
+begin "a move the run cannot note drops the changes a failed merge left too, so the next run cannot bring back its copy" \
+    synchronizeCache yes
+mk disk1 sh/p.txt
+mkdir -p "$T/record"
+printf '%s\n' '2|1.0|1.0|user0/sh/k.txt' >"$SYNC_RECORD"
+printf '%s\n' '+2|1.0|1.0|user0/sh/p.txt' >"$SYNC_RECORD.changes"
+row 'move from secondary' f sh/p.txt | list
+# as after a load whose merge failed
+SYNC_RECORD_OK=no
+run_moves
+cache_is sh sh/p.txt
+check "no changes left" no "$([ -e "$SYNC_RECORD.changes" ] && echo yes || echo no)"
+log_lacks 'cannot remove the sync record'
+plan
+recorded
 
 begin "a record the run cannot update keeps its changes, and the next run applies them" synchronizeCache yes
 mk cache sh/q.txt
@@ -447,6 +682,19 @@ log_has "Warning: cannot update the sync record \"$SYNC_RECORD\": the next run t
 check "no record yet" no "$([ -e "$SYNC_RECORD" ] && echo yes || echo no)"
 plan
 recorded user0/sh/q.txt
+
+begin "a note a failed write cut short is left out, and the notes before it are applied" synchronizeCache yes
+mk cache sh/A sh/b.txt
+old sh/A sh/b.txt
+copy_of sh/A sh/b.txt
+mkdir -p "$T/record"
+# as a note for sh/ABCDEF cut after "sh/A" leaves it, when sh/A has that file's size and date; its copy is gone
+printf '+%s\n+%s' "$(line_of sh/b.txt)" "$(line_of sh/A)" >"$SYNC_RECORD.changes"
+rm /mnt/user0/sh/A
+plan sh/A sh/b.txt
+actions "sync unrecorded from primary: sh/A
+keep on primary: sh/b.txt"
+recorded user0/sh/b.txt
 
 begin "the next load removes a temporary record a stopped merge left, and keeps the changes" synchronizeCache yes
 mkdir -p "$T/record"
@@ -642,9 +890,11 @@ mkdir -p "$T/record"
 on_flash
 : | gzip >"$SYNC_RECORD_FLASH"
 touch -d '22 hours ago' "$SYNC_RECORD_FLASH"
+KEPT=$(stat -c %.9Y "$SYNC_RECORD_FLASH")
 plan sh/a.txt
 run_moves
 recorded user0/sh/a.txt
+check "the copy keeps its date" "$KEPT" "$(stat -c %.9Y "$SYNC_RECORD_FLASH" 2>&1)"
 flash_holds
 touch -d '23 hours ago' "$SYNC_RECORD_FLASH"
 fresh synchronizeCache yes
@@ -794,7 +1044,7 @@ cache_is sh sh/p.txt
 recorded user0/sh/k.txt
 flash_holds user0/sh/k.txt
 
-begin "a run that could not read the record removes it and its copy on the flash drive when it moves any file" synchronizeCache yes
+begin "a run that could not read the record removes it and its copy on the flash drive when it moves any file, and moves it" synchronizeCache yes
 mk cache sh/n.txt
 mkdir -p "$T/record"
 printf '%s\n' '2|1.0|1.0|user0/sh/k.txt' >"$SYNC_RECORD"
@@ -804,6 +1054,8 @@ row 'move from primary' f sh/n.txt | list
 SYNC_RECORD_OK=no
 run_moves
 check "no copy on the flash drive" no "$([ -e "$SYNC_RECORD_FLASH" ] && echo yes || echo no)"
+array_is sh sh/n.txt
+cache_is sh
 check "no record" no "$([ -e "$SYNC_RECORD" ] && echo yes || echo no)"
 log_has "Warning: the sync record \"$SYNC_RECORD\" cannot note this run's moves: it is removed, and the next run starts as after a restart"
 
@@ -815,6 +1067,18 @@ row 'sync from primary' f sh/s.txt | list
 SYNC_RECORD_OK=no
 run_moves
 recorded user0/sh/k.txt
+log_lacks "cannot note this run's moves"
+
+begin "a run that could not restore the record keeps its copy on the flash drive when it moves no file" synchronizeCache yes
+mk cache sh/s.txt
+mkdir -p "$T/record"
+on_flash
+printf '%s\n' '2|1.0|1.0|user0/sh/k.txt' | gzip >"$SYNC_RECORD_FLASH"
+cp "$SYNC_RECORD_FLASH" "$T/flash.kept"
+row 'sync from primary' f sh/s.txt | list
+SYNC_RECORD_OK=no
+run_moves
+check "the copy on the flash drive stays as it is" "" "$(cmp "$T/flash.kept" "$SYNC_RECORD_FLASH" 2>&1)"
 log_lacks "cannot note this run's moves"
 
 begin "a run that could not read a record in a folder not the mover's leaves it when it moves a file" synchronizeCache yes
@@ -835,13 +1099,27 @@ mkdir -m 777 "$T/record"
 mkfifo "$SYNC_RECORD"
 row 'move from primary' f sh/n.txt | list
 SYNC_RECORD_OK=no
-# opens the pipe after 3 s, which lets a run waiting on it go on
-(sleep 3; exec 3<>"$SYNC_RECORD"; sleep 1) &
-began=$SECONDS
+# a writer waits on the pipe: its mark says that something opened the pipe to read it
+(exec 3>"$SYNC_RECORD" && : >"$T/piperead") &
+writer=$!
+# opens the pipe both ways after 30 s, which lets a run that waits on it go on; it marks that it did, first
+(sleep 30; : >"$T/pipetimeout"; exec 3<>"$SYNC_RECORD"; sleep 1) &
+opener=$!
 run_moves
-check "the run did not wait on the pipe" yes "$([ $((SECONDS - began)) -lt 3 ] && echo yes || echo no)"
+if [ -e "$T/pipetimeout" ]; then
+    check "the run ended before the 30 s fallback opened the pipe" no yes
+else
+    check "nothing opened the pipe to read it" no "$([ -e "$T/piperead" ] && echo yes || echo no)"
+fi
 array_is sh sh/n.txt
-wait $!
+kill "$opener" 2>/dev/null
+# the writer still waits unless something read the pipe: opening it lets the writer go
+if kill -0 "$writer" 2>/dev/null; then
+    exec 4<"$SYNC_RECORD"
+    exec 4<&-
+fi
+wait "$writer" "$opener" 2>/dev/null
+rm -f "$T/piperead" "$T/pipetimeout"
 
 begin "a record in a folder not the mover's that cannot be marked holds the run's moves" synchronizeCache yes
 mk cache sh/n.txt
@@ -890,14 +1168,14 @@ run_moves
 check "the changes before the transfer" "$(printf '%s\n' -cache/sh/m.txt -user0/sh/m.txt)" "$(cat "$T/changes.before" 2>&1)"
 recorded
 
-begin "a record that cannot note a move nor be removed is named, with its changes, and the move goes on" synchronizeCache yes
+begin "a record that cannot note a move nor be removed is named, with its changes, as a notice too, and the move goes on" synchronizeCache yes
 mk cache sh/n.txt
 mkdir -p "$SYNC_RECORD"
 row 'move from primary' f sh/n.txt | list
 SYNC_RECORD_OK=no
-run_moves
+LOGLEVEL=0 run_moves
 array_is sh sh/n.txt
-log_has "Warning: cannot remove the sync record \"$SYNC_RECORD\" or its changes \"$SYNC_RECORD.changes\", which cannot note this run's moves: delete them before the next run"
+notices "warning|Warning: cannot remove the sync record \"$SYNC_RECORD\" or its changes \"$SYNC_RECORD.changes\", which cannot note this run's moves: delete them before the next run"
 
 begin "test mode keeps the copy on the flash drive, and the record's key, when it moves a file" synchronizeCache yes testmode yes
 mk cache sh/m.txt
@@ -911,6 +1189,34 @@ SYNC_RECORD_OK=yes
 run_moves
 check "the copy stays as it is" "$COPIED" "$(stat -c %.9Y "$SYNC_RECORD_FLASH" 2>&1)"
 recorded user0/sh/m.txt
+
+begin "with Unraid's move, a synchronized file whose copy is there moves as with the Rsync tool and loses its key" synchronizeCache yes \
+    movefilesTool move
+mk cache sh/m.txt
+copy_of sh/m.txt
+mkdir -p "$T/record"
+line_of sh/m.txt >"$SYNC_RECORD"
+row 'move from primary' f sh/m.txt | list
+SYNC_RECORD_OK=yes
+run_moves
+cache_is sh
+array_is sh sh/m.txt
+recorded
+
+begin "with Unraid's move, a synchronized file whose copy went as the move began moves all the same and loses its key" synchronizeCache yes movefilesTool move
+mk cache sh/m.txt
+copy_of sh/m.txt
+mkdir -p "$T/record"
+line_of sh/m.txt >"$SYNC_RECORD"
+mv /usr/libexec/unraid/move "$T/move.real"
+printf '#!/bin/bash\nrm -f /mnt/user0/sh/m.txt\nexec %q "$@"\n' "$T/move.real" >/usr/libexec/unraid/move
+chmod 755 /usr/libexec/unraid/move
+row 'move from primary' f sh/m.txt | list
+SYNC_RECORD_OK=yes
+run_moves
+mv "$T/move.real" /usr/libexec/unraid/move
+array_is sh sh/m.txt
+recorded
 
 begin "a run that cannot remove the record's copy on the flash drive moves no file, and still synchronizes" synchronizeCache yes
 mk cache sh/m.txt sh/s.txt
@@ -973,6 +1279,17 @@ recorded
 log_lacks "sync record's copy"
 check "the folder stays" yes "$([ -d "$SYNC_RECORD_FLASH" ] && echo yes || echo no)"
 
+begin "an empty record whose copy on the flash drive cannot be removed says to resynchronize after a restart, as a notice too" synchronizeCache yes
+mkdir -p /mnt/cache/sh/e "$T/record"
+: >"$SYNC_RECORD"
+on_flash
+printf '%s\n' '2|1.0|1.0|user0/sh/m.txt' | gzip >"$SYNC_RECORD_FLASH"
+row 'move from primary' d sh/e | list
+SYNC_RECORD_OK=yes
+LOGLEVEL=0 PATH=$T/keepflash:$PATH run_moves
+flash_holds user0/sh/m.txt
+notices "warning|Warning: cannot remove the sync record's copy \"$SYNC_RECORD_FLASH\": until a later run removes or renews it, a restart brings back the lines the record dropped since, so after a restart set Resynchronize all Primary files to Secondary to Run once"
+
 begin "an empty record removes a copy an earlier run could not" synchronizeCache yes
 mkdir -p /mnt/cache/sh/e "$T/record"
 : >"$SYNC_RECORD"
@@ -998,19 +1315,53 @@ recorded
 counter TOOLERRORFILES 2
 counter SYNCFAILED 1
 
+# warn_2b_free: warnMinimumFreeSpace with disk1 holding 2 B free
+warn_2b_free() { (array_disk_space() { echo "disk1 100 2"; } && warnMinimumFreeSpace >/dev/null); }
+
 begin "the free-space warning counts a dated sync's bytes, and a sync for want of a recorded copy's only with no copy there"
 mkdir -p /mnt/cache/sh /mnt/user0/sh
 printf 'four\n' >/mnt/cache/sh/a.txt
 cp -a /mnt/cache/sh/a.txt /mnt/user0/sh/a.txt
 row 'sync unrecorded from primary' f sh/a.txt | list
-(array_disk_space() { echo "disk1 100 2"; } && warnMinimumFreeSpace >/dev/null)
+warn_2b_free
 log_lacks 'Minimum free space'
 rm /mnt/user0/sh/a.txt
-(array_disk_space() { echo "disk1 100 2"; } && warnMinimumFreeSpace >/dev/null)
+warn_2b_free
 log_has 'Warning: [sh] Minimum free space (not set) is below the largest file to move (5 B) and disk1 has 2 B free for 5 B'
 : >"$MOVER_LOG"
+# a different, smaller copy there: a dated sync still sends the whole file
+printf 'x\n' >/mnt/user0/sh/a.txt
 row 'sync from primary' f sh/a.txt | list
-(array_disk_space() { echo "disk1 100 2"; } && warnMinimumFreeSpace >/dev/null)
+warn_2b_free
 log_has 'Warning: [sh] Minimum free space (not set) is below the largest file to move (5 B) and disk1 has 2 B free for 5 B'
+
+begin "the free-space warning looks for the copy of a name that ends in a tab by its whole name"
+t=$'a.txt\t'
+mkdir -p /mnt/cache/sh /mnt/user0/sh
+printf 'four\n' >"/mnt/cache/sh/$t"
+cp -a "/mnt/cache/sh/$t" "/mnt/user0/sh/$t"
+row 'sync unrecorded from primary' f "sh/$t" | list
+warn_2b_free
+log_lacks 'Minimum free space'
+: >"$MOVER_LOG"
+# the name without its tab is another file: the copy is still to send
+mv "/mnt/user0/sh/$t" /mnt/user0/sh/a.txt
+warn_2b_free
+log_has 'Warning: [sh] Minimum free space (not set) is below the largest file to move (5 B) and disk1 has 2 B free for 5 B'
+
+begin "the free-space warning counts moves and dated syncs without reading them in the shell, one by one"
+mkdir -p /mnt/cache/sh /mnt/user0/sh
+printf 'four\n' >/mnt/cache/sh/a.txt
+printf 'four\n' >/mnt/cache/sh/b.txt
+printf 'four\n' >/mnt/cache/sh/c.txt
+# shell_reads: the reads of the shell's read builtin in one warn_2b_free
+# shellcheck disable=SC2162,SC2329 # read stands in for the builtin and passes its caller's options on
+shell_reads() { : >"$T/reads"; (read() { echo >>"$T/reads"; builtin read "$@"; } && warn_2b_free); wc -l <"$T/reads"; }
+row 'sync unrecorded from primary' f sh/a.txt | list
+alone=$(shell_reads)
+: >"$MOVER_LOG"
+{ row 'sync unrecorded from primary' f sh/a.txt; row 'move from primary' f sh/b.txt; row 'sync from primary' f sh/c.txt; } | list
+check "a move and a dated sync add no read" "$alone" "$(shell_reads)"
+log_has 'Warning: [sh] Minimum free space (not set) is below the largest file to move (5 B) and disk1 has 2 B free for 15 B'
 
 finish

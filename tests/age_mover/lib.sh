@@ -66,7 +66,8 @@ printf '%s|%s\n' "$imp" "$desc" >>"${NOTIFY_LOG:?}"
 EOF
     chmod 755 /usr/local/emhttp/webGui/scripts/notify
 fi
-# a path in $T/zfs is a ZFS mountpoint (a tab, then its dataset, else the path less /mnt/); zfs logs calls to $T/zfs.calls
+# a path in $T/zfs is a ZFS mountpoint (a tab, then its dataset, else the path less /mnt/), one in $T/fstypes another file
+# system's (a tab, then its type); zfs logs calls to $T/zfs.calls
 # and fails unanswered calls and each subcommand in $T/zfs.fail, with $T/zfs.reason (else zfs.fail) then a child's name
 cat >"$T/bin/findmnt" <<'EOF'
 #!/bin/bash
@@ -87,7 +88,7 @@ if [ "$*" = '-rn -o FSTYPE,TARGET' ]; then
 fi
 # zfs.private's lines are mount's, at a private folder
 l=$(cat "${0%/bin/findmnt}/zfs" "${0%/bin/findmnt}/zfs.private" 2>/dev/null | awk -F'\t' -v p="${*: -1}" '$1 == p {print; exit}')
-[ -n "$l" ] || exit 0
+[ -n "$l" ] || { [ "$2" != fstype ] || awk -F'\t' -v p="${*: -1}" '$1 == p {print $2; exit}' "${0%/bin/findmnt}/fstypes" 2>/dev/null; exit 0; }
 case "$2" in
 source) n=${l#*$'\t'}; [ "$n" != "$l" ] || n=${l#/mnt/}; echo "$n" ;;
 *) echo zfs ;;
@@ -139,6 +140,15 @@ case "$*" in
     mkdir -p "$d/zfs.hidden" && { [ ! -d "$f" ] || mv -- "$f" "$(mktemp -u "$d/zfs.hidden/XXXXXX")"; } && mkdir -- "$f"
     find "$d/zfs.store/$n" -mindepth 1 -maxdepth 1 -exec mv -t "$f" {} +
     echo "$l" >>"$d/zfs"
+    ;;
+# mounted: $T/zfs's paths; not mounted: zfs.off's that zfs lacks, and $T/zfs.container's (canmount=off)
+"list -H -o mounted,mountpoint -t filesystem")
+    declare -A on=()
+    while IFS=$'\t' read -r p _; do [ -z "$p" ] || { on[$p]=1; printf 'yes\t%s\n' "$p"; }; done < <(cat "$d/zfs" 2>/dev/null)
+    while IFS=$'\t' read -r p _; do
+        [ -z "$p" ] || [ -n "${on[$p]:-}" ] || { on[$p]=1; printf 'no\t%s\n' "$p"; }
+    done < <(cat "$d/zfs.off" 2>/dev/null)
+    while IFS= read -r p; do printf 'no\t%s\n' "$p"; done < <(cat "$d/zfs.container" 2>/dev/null)
     ;;
 # the dataset's files go with it; OpenZFS removes its folder only when nothing is in it
 "destroy "*) rmdir -- "$(entry "$d/zfs.off" | tail -n 1 | cut -f1)" 2>/dev/null; rm -rf -- "$d/zfs.store/$n" ;;
@@ -207,10 +217,11 @@ if [ -n "$(cat "${0%/bin/rmdir}/zfs" "${0%/bin/rmdir}/zfs.private" 2>/dev/null |
 fi
 exec /bin/rmdir "$@"
 EOF
-# a path in $T/mounts is mounted: the pools' and, as with the array started, the array's, listed again by begin and share
+# a path in $T/mounts is mounted: the pools' and, as with the array started, the array's, listed at load and again by
+# begin and share
 cat >"$T/bin/mountpoint" <<'EOF'
 #!/bin/bash
-grep -qxF -- "${*: -1}" "${0%/bin/mountpoint}/mounts"
+grep -qsxF -- "${*: -1}" "${0%/bin/mountpoint}/mounts"
 EOF
 pools_mounted() { printf '%s\n' /mnt/cache /mnt/other /mnt/other2 /mnt/user0 >"$T/mounts"; }
 # unmounted <path>...: these are not mounted, until begin or share
@@ -252,6 +263,7 @@ SYNC_RECORD=$T/record/sync.record SYNC_RECORD_FLASH=$T/boot/ca.mover.tuning/sync
 SYNC_RECORD_UNTRUSTED=$T/untrusted RESYNC_KEPT=$T/resync.kept SCRIPTS_PIDFILE=$T/scripts.pid
 eval "$(grep '^SYNC_RECORD_KEY=' "$AM")"
 export TZ=UTC # NOW turns into the sync date in local time
+export MT_CFG_LOCK=$T/cfg.lock # cfg.sh's config lock, in the test folder
 DEBUGLOGGING=no
 [ "${AGE_MOVER_DEBUG:-0}" != 2 ] || DEBUGLOGGING=fileOnly
 HDR='PRIMARYSTORAGENAME|SHARENAME|SHAREUSECACHE|MODIFYTIME|FILESIZE|POOLSUM|THRESHOLD|PROJECTED|NBLINKS|INODE|ACTION|FROM|TO|FILETYPE|FILEPATH'
@@ -269,9 +281,16 @@ setting() {
     MOVER_PROGRESS=yes
 }
 
+# age_mover's top-level associative arrays, which globals.sh leaves out: global and empty, as at a run's start
+arrays() {
+    local a
+    while IFS= read -r a; do unset "$a" && declare -gA "$a"; done < <(sed -n 's/^declare -A \([A-Z_][A-Z0-9_]*\)=()$/\1/p' "$AM")
+}
+
 # fresh [key value]...: age_mover's start values and the case's settings, on the folders as they are
 fresh() {
     . "$T/globals.sh"
+    arrays
     IS_CRON=1 # after the start values: as under cron, nothing goes to syslog
     SHARE_SYNC_SETTINGS="" # set by the share loop, which planned() runs
     setting debuglogging "$DEBUGLOGGING" "$@"
@@ -282,8 +301,8 @@ begin() {
     CASE=$1
     shift
     rm -rf "${ROOTS[@]}" "$SOFTSTOPFILE" "$PAUSEFILE" "$T/row_error" "$T/zfs" "$T/zfs".* "$T/after_rsync" "$T/bin/rsync" \
-        "$MOVER_LOG" "$NOTIFY_LOG" "$NOTIFY_LOG.hook" "$T/pid.kept" "$TMPDIR"/ca.mover.tuning.* "$T/record" "$T/boot" \
-        "$SYNC_RECORD_UNTRUSTED" "$RESYNC_KEPT" "$RESYNC_KEPT.new"
+        "$MOVER_LOG" "$NOTIFY_LOG" "$NOTIFY_LOG.hook" "$T/pid.kept" "$TMPDIR"/ca.mover.tuning.* "$T/record" "${T:?}/boot" \
+        "$SYNC_RECORD_UNTRUSTED" "$T/fstypes" "$RESYNC_KEPT" "$RESYNC_KEPT.new"
     # as on Unraid, the flash drive is there; the copy's folder in it is not
     mkdir -p /mnt/cache /mnt/user0 "$T/boot"
     pools_mounted
@@ -409,8 +428,10 @@ planned() {
         holdPartialHardlinks
         decideMoveActions
         echo "$SYNCFAILED" >"$T/syncfailed"
-        printf '%s=%q\n' SYNC_RECORD_OK "$SYNC_RECORD_OK" SHARE_SYNC_SETTINGS "$SHARE_SYNC_SETTINGS" PRUNE_SHARES "$PRUNE_SHARES" \
-            SYNCFAILED "$SYNCFAILED" >"$T/planned.vars"
+        printf '%s=%q\n' SYNC_RECORD_OK "$SYNC_RECORD_OK" SHARE_SYNC_SETTINGS "$SHARE_SYNC_SETTINGS" SYNCFAILED "$SYNCFAILED" \
+            PRUNE_SHARES "$PRUNE_SHARES" >"$T/planned.vars"
+        # the record view start() leaves for processTheMoves, global as in a run
+        declare -p VIEW_DROPPED TEST_SYNCED TEST_ORIGIN | sed 's/^declare -A /declare -gA /' >>"$T/planned.vars"
     ) >/dev/null 2>"$T/plan.err"
     cp "$MOVER_LOG" "$T/plan.log" 2>/dev/null || : >"$T/plan.log"
     cp "$MOVER_DEBUG_LOG" "$T/plan.dlog"
@@ -495,10 +516,10 @@ content_is() {
 counter() { check "$1 is $2" "$2" "${!1}"; }
 there() { check "$1 is there" yes "$([ -e "$1" ] && echo yes || echo no)"; }
 gone() { check "$1 is gone" no "$([ -e "$1" ] && echo yes || echo no)"; }
-# keys <what> <file> [key]...: the record (or its copy on the flash drive, a .gz) holds exactly these keys
+# keys <what> <file> [key]...: the record (or its copy on the flash drive, a .gz) holds exactly these keys of files
 keys() {
     check "$1 holds ${*:3}" "$(printf '%s\n' "${@:3}")" \
-        "$( { if [[ "$2" == *.gz ]]; then gzip -dc -- "$2"; else cat -- "$2"; fi; } 2>&1 | sed -E 's/^([^|]*[|]){3}//' | LC_ALL=C sort)"
+        "$( { if [[ "$2" == *.gz ]]; then gzip -dc -- "$2"; else cat -- "$2"; fi; } 2>&1 | sed -E 's/^([^|]*[|]){3}//' | grep '/.*/' | LC_ALL=C sort)"
 }
 syslog_is() { check "syslog: ${*:-nothing}" "$( (($#)) && printf '%s\n' "$@")" "$(cat "$T/syslog" 2>/dev/null)"; }
 

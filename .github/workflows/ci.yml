@@ -28,6 +28,18 @@ jobs:
       - name: Test the settings pages' share override read and includes
         run: bash tests/pages/test_override_sync.sh
 
+      - name: Test the PHP read of the plugin config against age_mover's
+        run: bash tests/pages/test_cfg_read.sh
+
+      - name: Test Apply on the settings pages through Unraid's update.php
+        run: bash tests/pages/test_apply_keys.sh
+
+      - name: Test mover.php and the settings pages on a plugin config that cannot be read
+        run: bash tests/pages/test_unreadable_cfg.sh
+
+      - name: Test the config lock between Apply and the mover's config writes
+        run: bash tests/pages/test_cfg_lock.sh
+
       - name: Test mover file leases
         run: |
           bash -n source/ca.mover.tuning/usr/local/emhttp/plugins/ca.mover.tuning/age_mover

@@ -5,7 +5,7 @@
 
 # begin, with this file's standins removed
 start() {
-    rm -f "$T/bin/ln" "$T/bin/mktemp" "$T/bin/stat" "$T/bin/rm" "$T/copied"
+    rm -f "$T/bin/ln" "$T/bin/mv" "$T/bin/mktemp" "$T/bin/stat" "$T/bin/rm" "$T/bin/chown" "$T/bin/chmod" "$T/copied"
     hash -r
     begin "$@"
 }
@@ -16,7 +16,7 @@ changing_ln() {
         printf '#!/bin/bash\nprintf "more\\n" >>%q\n%q "$@" || exit\n' "$1" "$(PATH=${PATH#"$T/bin:"} command -v ln)"
         # shellcheck disable=SC2016 # the stand-in expands its own $*, $@ and $!
         case $2 in
-        written) echo 'case " $* " in *" -T "*) printf "written\n" >>"${@: -1}" ;; esac' ;;
+        written) printf '%s\n' 'case " $* " in *" -T "*) printf "written\n" >>"${@: -1}" ;; esac' ;;
         held)
             printf 'case " $* " in *" -T "*) sleep 60 9<"${@: -1}" >/dev/null 2>&1 & echo $! >%q\n' "$T/holder"
             echo '    for _ in {1..100}; do [ -e /proc/$!/fd/9 ] && break; sleep 0.05; done ;; esac'
@@ -66,9 +66,11 @@ start "a copy of the same file written on the primary during the transfer lets t
 mk disk1 sh/p/f.txt
 mkdir -p /mnt/cache/sh/p
 row 'move from secondary' f sh/p/f.txt | list
-standin rsync 's=${@: -2:1}; [ "$s" != /mnt/disk1/sh/p/f.txt ] || [ -e /mnt/cache/sh/p/f.txt ] || cp -a "$s" /mnt/cache/sh/p/f.txt'
+standin rsync 's=${@: -2:1}; [ "$s" != /mnt/disk1/sh/p/f.txt ] || [ -e /mnt/cache/sh/p/f.txt ] ||
+    { cp -a "$s" /mnt/cache/sh/p/f.txt; stat -c %i /mnt/cache/sh/p/f.txt >'"'$T/late'"'; }'
 run_moves
 cache_is sh sh/p sh/p/f.txt
+check "the copy written during the transfer stays" "$(cat "$T/late" 2>&1)" "$(stat -c %i /mnt/cache/sh/p/f.txt 2>&1)"
 holds disk1 sh sh/p
 log_lacks 'Left where it is'
 counter MOVEDFILES 1
@@ -78,12 +80,15 @@ start "a move from the secondary copies no file already on the primary, and take
 mk disk1 sh/p/f.txt sh/p/g.txt
 mkdir -p /mnt/cache/sh/p
 cp -a /mnt/disk1/sh/p/g.txt /mnt/cache/sh/p/g.txt
+g=$(stat -c %i /mnt/cache/sh/p/g.txt)
 { row 'move from secondary' f sh/p/f.txt; row 'move from secondary' f sh/p/g.txt; } | list
 standin rsync "printf '%s\n' \"\${@: -2:1}\" >>'$T/copied'"
 run_moves
 cache_is sh sh/p sh/p/f.txt sh/p/g.txt
 holds disk1 sh sh/p
-check "only f.txt was copied" /mnt/disk1/sh/p/f.txt "$(grep -x '/mnt/disk1/sh/p/[fg].txt' "$T/copied")"
+check "f.txt was copied" 1 "$(grep -cx /mnt/disk1/sh/p/f.txt "$T/copied")"
+# a move gives the copy already there the source's attributes through a link to it (installMode), never a new copy
+check "the copy of g.txt already on the primary is the same file" "$g" "$(stat -c %i /mnt/cache/sh/p/g.txt)"
 counter MOVEDFILES 2
 
 start "a group left for a different file during its transfer counts a name gone meanwhile as gone, and keeps its linked name"
@@ -188,15 +193,42 @@ for f in 'move from primary:rsync:cache:user0' 'move from secondary:move:disk1:c
     counter REPLACEDFILES 2
 done
 
+# an ln that cannot make a hard link, as on an exFAT pool
+no_links() { standin ln 'case " $* " in *" -T "*) echo "ln: failed to create hard link: Operation not permitted" >&2; exit 1 ;; esac'; }
+
+start "a file from the secondary lands on a primary with no hard links (exFAT) by a rename, and no temporary copy stays"
+mk disk1 sh/p/f.txt
+row 'move from secondary' f sh/p/f.txt | list
+no_links
+run_moves
+cache_is sh sh/p sh/p/f.txt
+holds disk1 sh sh/p
+counter MOVEDFILES 1
+log_lacks 'Operation not permitted'
+
+start "on a primary with no hard links, a different file written at the name just before the rename is kept"
+mk disk1 sh/p/f.txt
+row 'move from secondary' f sh/p/f.txt | list
+no_links
+standin mv 'case "$*" in *.ca.mover.tuning.*) printf "newer edit\n" >"${@: -1}" ;; esac'
+run_moves
+content_is /mnt/cache/sh/p/f.txt "newer edit"
+cache_is sh sh/p sh/p/f.txt
+holds disk1 sh sh/p sh/p/f.txt
+counter PRIMARYCONFLICTFILES 1
+counter MOVEDFILES 0
+
 start "a hardlink group from the secondary lands as one file on the primary"
 mk disk1 sh/p/a.txt
 mkdir -p /mnt/disk1/sh/q
 ln /mnt/disk1/sh/p/a.txt /mnt/disk1/sh/q/b.txt
+setfattr -n user.k -v group /mnt/disk1/sh/p/a.txt
 { row 'move from secondary' f sh/p/a.txt; row 'move from secondary' f sh/q/b.txt; } | list
 run_moves
 cache_is sh sh/p sh/p/a.txt sh/q sh/q/b.txt
 holds disk1 sh sh/p sh/q
 one_file /mnt/cache/sh/p/a.txt /mnt/cache/sh/q/b.txt
+check "the copy has the source's xattr" group "$(getfattr --absolute-names --only-values -n user.k /mnt/cache/sh/p/a.txt 2>&1)"
 counter MOVEDFILES 2
 counter MOVEDSIZE 2
 if [ "${AGE_MOVER_DEBUG:-0}" = 2 ]; then
@@ -214,6 +246,20 @@ cache_is sh sh/p sh/p/a.txt sh/q sh/q/b.txt
 holds disk1 sh sh/p sh/q
 one_file /mnt/cache/sh/p/a.txt /mnt/cache/sh/q/b.txt
 counter MOVEDFILES 2
+
+start "a group with a name already on the primary keeps the name it links there on the source when that copy cannot take the xattrs"
+mk disk1 sh/p/a.txt
+mkdir -p /mnt/disk1/sh/q /mnt/cache/sh/p
+ln /mnt/disk1/sh/p/a.txt /mnt/disk1/sh/q/b.txt
+cp -p /mnt/disk1/sh/p/a.txt /mnt/cache/sh/p/a.txt
+{ row 'move from secondary' f sh/p/a.txt; row 'move from secondary' f sh/q/b.txt; } | list
+err='rsync: [receiver] rsync_xal_set: lsetxattr("/mnt/cache/sh/p/a.txt","user.k") failed: Operation not supported (95)'
+standin rsync "case \"\${*: -1}\" in */.ca.mover.tuning.*) echo '$err' >&2; exit 23 ;; esac"
+run_moves
+cache_is sh sh/p sh/p/a.txt sh/q sh/q/b.txt
+holds disk1 sh sh/p sh/p/a.txt sh/q sh/q/b.txt
+log_has "$err"
+counter MOVEDFILES 0
 
 start "a hardlink group whose folders on the primary are on two filesystems gets a copy on each"
 mk disk1 sh/p/a.txt
@@ -635,6 +681,18 @@ for mode in no yes; do
     [ $mode = yes ] || counter NOTMOVEDFILES 1
 done
 
+for mode in no yes; do
+    start "a file row onto the primary$([ $mode = yes ] && echo ', in test mode,') keeps a file an earlier row puts on its way" \
+        movefilesTool rsync testmode $mode
+    mk disk1 sh/p/q
+    mk disk2 sh/p
+    { row 'move from secondary' f sh/p; row 'move from secondary' f sh/p/q; } | list
+    run_moves
+    holds disk1 sh sh/p sh/p/q
+    log_has "$([ $mode = yes ] && echo 'TEST MODE: ')Left where it is, as the primary holds a file or a link at \"/mnt/cache/sh/p\", where the mover needs a folder: \"/mnt/disk1/sh/p/q\""
+    counter MOVEDFILES 1
+done
+
 # the stand-in changes the group's file after the check that let a.txt go, before its removal
 start "a link group changed after one name left the source keeps its copy on the primary as it was copied, and the changed name stays"
 mk other sh/x/a.txt
@@ -741,8 +799,8 @@ log_has 'Left where it is: "/mnt/disk1/sh/p/f.txt" differs from what is already 
 counter MOVEDFILES 0
 
 # each step that fails leaves the file on the source, no temporary name on the primary, and its error in the log
-for step in stat copy temp link; do
-    start "a $step that fails leaves the file on the source"
+for step in stat copy temp 'link and rename'; do
+    start "a failed $step leaves the file on the source"
     mk disk1 sh/p/f.txt
     row 'move from secondary' f sh/p/f.txt | list
     case $step in
@@ -752,13 +810,15 @@ for step in stat copy temp link; do
         standin rsync "case \"\$*\" in *.ca.mover.tuning.*) echo '$err' >&2; exit 11 ;; esac" ;;
     temp) err="mktemp: failed to create file via template '/mnt/cache/sh/p/.ca.mover.tuning.XXXXXX': Read-only file system"
         standin mktemp "case \"\$*\" in *.ca.mover.tuning.*) echo \"$err\" >&2; exit 1 ;; esac" ;;
-    link) err="ln: failed to create hard link '/mnt/cache/sh/p/f.txt': Invalid cross-device link"
-        standin ln "case \"\$*\" in *.ca.mover.tuning.*) echo \"$err\" >&2; exit 1 ;; esac" ;;
+    link*) err="ln: failed to create hard link '/mnt/cache/sh/p/f.txt': Invalid cross-device link"
+        standin ln "case \"\$*\" in *.ca.mover.tuning.*) echo \"$err\" >&2; exit 1 ;; esac"
+        standin mv "case \"\$*\" in *.ca.mover.tuning.*) echo 'mv: cannot move: Input/output error' >&2; exit 1 ;; esac" ;;
     esac
     run_moves
     holds disk1 sh sh/p sh/p/f.txt
     cache_is sh sh/p
     log_has "$err"
+    case $step in link*) log_has 'mv: cannot move: Input/output error' ;; esac
     log_has 'Did not arrive: "/mnt/disk1/sh/p/f.txt"'
     counter MOVEDFILES 0
     counter NOTMOVEDFILES 1
@@ -783,6 +843,10 @@ for who in plugin run; do
     cache_is sh sh/p
     check "the folders it made have their source folder's mode and owner" "755 99:100 750 99:100" \
         "$(stat -c '%a %u:%g' /mnt/cache/sh /mnt/cache/sh/p | paste -sd' ')"
+    # the copy watcher rewrites the progress rows every 5 s while it runs
+    rm -f "$T/mover.ini"
+    sleep 6
+    check "no progress rows written after the run" no "$([ -e "$T/mover.ini" ] && echo yes || echo no)"
 done
 
 start "a stop right after the temporary name is made leaves none"
@@ -966,22 +1030,149 @@ check "the source is gone" no "$([ -e /mnt/disk1/sh/p/f.txt ] && echo yes || ech
 log_has 'Removed "/mnt/cache/sh/p/.ca.mover.tuning.Ab12Cd", a temporary copy an earlier run left'
 counter MOVEDFILES 1
 
-# last: the run's copy watcher outlives a stopped run here, as the test shell stands in for the run's pid. The stand-in's
-# helper renames itself, or copyPids would hold it as the copy; its sleep must not hold logged's pipe open
+# chown's refusal, as on an exFAT pool for an owner other than its mount's
+refusing_chown() { standin chown 'echo "chown: changing ownership of ${@: -1}: Operation not permitted" >&2; exit 1'; }
+
+start "a move onto the primary gives the matching copy already there the source's owner and mode, then removes the source"
+mk disk1 sh/p/f.txt
+mkdir -p /mnt/cache/sh/p
+cp -p /mnt/disk1/sh/p/f.txt /mnt/cache/sh/p/f.txt
+chown 99:100 /mnt/disk1/sh/p/f.txt
+chmod 600 /mnt/disk1/sh/p/f.txt
+chmod 644 /mnt/cache/sh/p/f.txt
+row 'move from secondary' f sh/p/f.txt | list
+run_moves
+check "the primary's copy has the source's owner and mode" "99:100 600" "$(stat -c '%u:%g %a' /mnt/cache/sh/p/f.txt 2>&1)"
+holds disk1 sh sh/p
+counter MOVEDFILES 1
+
+start "a move onto the primary gives the matching copy already there the source's xattrs, then removes the source"
+mk disk1 sh/p/f.txt
+mkdir -p /mnt/cache/sh/p
+cp -p /mnt/disk1/sh/p/f.txt /mnt/cache/sh/p/f.txt
+setfattr -n user.k -v new /mnt/disk1/sh/p/f.txt
+setfattr -n user.old -v x /mnt/cache/sh/p/f.txt
+row 'move from secondary' f sh/p/f.txt | list
+run_moves
+check "the primary's copy has the source's xattrs" 'user.k="new"' \
+    "$(getfattr -d --absolute-names /mnt/cache/sh/p/f.txt 2>&1 | grep -v '^# file: ' | grep .)"
+cache_is sh sh/p sh/p/f.txt
+holds disk1 sh sh/p
+counter MOVEDFILES 1
+
+start "a move onto the primary whose file is already there gives its folder the source folder's mode, xattrs and date, as rsync --relative"
+mk disk1 sh/p/f.txt
+mkdir -p /mnt/cache/sh/p
+cp -p /mnt/disk1/sh/p/f.txt /mnt/cache/sh/p/f.txt
+setfattr -n user.k -v folder /mnt/disk1/sh/p
+chmod 700 /mnt/disk1/sh/p
+chmod 755 /mnt/cache/sh/p
+touch -d @1700000000 /mnt/disk1/sh/p
+row 'move from secondary' f sh/p/f.txt | list
+run_moves
+check "the primary's folder has the source folder's mode" 700 "$(stat -c %a /mnt/cache/sh/p 2>&1)"
+check "the primary's folder has the source folder's xattr" folder "$(getfattr --absolute-names --only-values -n user.k /mnt/cache/sh/p 2>&1)"
+check "the primary's folder has the source folder's date" 1700000000 "$(stat -c %Y /mnt/cache/sh/p 2>&1)"
+cache_is sh sh/p sh/p/f.txt
+holds disk1 sh sh/p
+counter MOVEDFILES 1
+
+start "a move onto the primary keeps the source when the matching copy there cannot take its xattrs"
+mk disk1 sh/p/f.txt
+mkdir -p /mnt/cache/sh/p
+cp -p /mnt/disk1/sh/p/f.txt /mnt/cache/sh/p/f.txt
+row 'move from secondary' f sh/p/f.txt | list
+err='rsync: [receiver] rsync_xal_set: lsetxattr("/mnt/cache/sh/p/f.txt","user.k") failed: Operation not supported (95)'
+standin rsync "case \"\${*: -1}\" in */.ca.mover.tuning.*) echo '$err' >&2; exit 23 ;; esac"
+run_moves
+cache_is sh sh/p sh/p/f.txt
+holds disk1 sh sh/p sh/p/f.txt
+log_has "$err"
+counter MOVEDFILES 0
+
+start "a move onto the primary keeps the source when the matching copy there cannot be linked to take its xattrs, as at a link limit"
+mk disk1 sh/p/f.txt
+mkdir -p /mnt/cache/sh/p
+cp -p /mnt/disk1/sh/p/f.txt /mnt/cache/sh/p/f.txt
+setfattr -n user.k -v new /mnt/disk1/sh/p/f.txt
+row 'move from secondary' f sh/p/f.txt | list
+err='ln: failed to create hard link: Too many links'
+standin ln "case \" \$* \" in *\" -T \"*) echo '$err' >&2; exit 1 ;; esac"
+run_moves
+cache_is sh sh/p sh/p/f.txt
+holds disk1 sh sh/p sh/p/f.txt
+log_has "$err"
+counter MOVEDFILES 0
+counter NOTMOVEDFILES 1
+
+start "a matching copy on the primary that changes before it takes the source's attributes stays, as does the source"
+mk disk1 sh/p/f.txt
+mkdir -p /mnt/cache/sh/p
+cp -p /mnt/disk1/sh/p/f.txt /mnt/cache/sh/p/f.txt
+row 'move from secondary' f sh/p/f.txt | list
+standin rsync 'case "${@: -1}" in */.ca.mover.tuning.*) printf "written\n" >>/mnt/cache/sh/p/f.txt ;; esac'
+run_moves
+content_is /mnt/cache/sh/p/f.txt x written
+cache_is sh sh/p sh/p/f.txt
+holds disk1 sh sh/p sh/p/f.txt
+counter MOVEDFILES 0
+
+start "a move onto a primary with no hard links keeps the source when the matching copy there cannot take its owner"
+mk disk1 sh/p/f.txt
+mkdir -p /mnt/cache/sh/p
+cp -p /mnt/disk1/sh/p/f.txt /mnt/cache/sh/p/f.txt
+chown 99:100 /mnt/disk1/sh/p/f.txt
+row 'move from secondary' f sh/p/f.txt | list
+no_links
+refusing_chown
+run_moves
+cache_is sh sh/p sh/p/f.txt
+holds disk1 sh sh/p sh/p/f.txt
+log_has 'chown: changing ownership of /mnt/cache/sh/p/f.txt: Operation not permitted'
+counter MOVEDFILES 0
+counter NOTMOVEDFILES 1
+
+start "a folder made on the primary whose owner it refuses still takes its file, as with rsync"
+mk disk1 sh/p/f.txt
+row 'move from secondary' f sh/p/f.txt | list
+refusing_chown
+run_moves
+cache_is sh sh/p sh/p/f.txt
+holds disk1 sh sh/p
+log_has 'chown: changing ownership of /mnt/cache/sh/p: Operation not permitted'
+counter MOVEDFILES 1
+
+start "a folder made on the primary whose mode it refuses still takes its file, as with rsync"
+mk disk1 sh/p/f.txt
+row 'move from secondary' f sh/p/f.txt | list
+standin chmod 'case "${@: -1}" in /mnt/cache/*)
+    echo "chmod: changing permissions of ${@: -1}: Operation not permitted" >&2; exit 1 ;; esac'
+run_moves
+cache_is sh sh/p sh/p/f.txt
+holds disk1 sh sh/p
+log_has 'chmod: changing permissions of /mnt/cache/sh/p: Operation not permitted'
+counter MOVEDFILES 1
+
+# the stand-in's helper renames itself, or copyPids would hold it as the copy; its sleep must not hold logged's pipe open
 start "a stop of the run alone while a pause holds its copy onto the primary ends the run at once"
 mk disk1 sh/p/f.txt
 row 'move from secondary' f sh/p/f.txt | list
-standin rsync "case \"\$*\" in *.ca.mover.tuning.*) p=\$PPID
+standin rsync "case \"\$*\" in *.ca.mover.tuning.*) echo \$\$ >'$T/copy.pid'; p=\$PPID
     while [ \"\$(cut -d' ' -f4 /proc/\$p/stat)\" != $$ ]; do p=\$(cut -d' ' -f4 /proc/\$p/stat); done
     echo $$ >'$PAUSEFILE'
     ( printf helper >/proc/self/comm; until grep -qF 'Paused: the copy waits for Resume' '$MOVER_LOG'; do [ \$SECONDS -lt 15 ] || exit; sleep 0.1; done; kill -TERM \$p ) </dev/null >/dev/null 2>&1 &
-    sleep 10 2>/dev/null ;; esac"
-# lifts the pause, so a run that waits for its copy still ends; the kill below leaves its sleep, which must not hold a pipe
-( sleep 15; rm -f "$PAUSEFILE" ) </dev/null >/dev/null 2>&1 &
+    until [ -e '$T/released' ] || [ \$SECONDS -ge 30 ]; do sleep 0.1 2>/dev/null; done ;; esac"
+# lifts the pause and marks that it did, so a run that waits for its copy still ends; the kill below leaves its sleep,
+# which must not hold a pipe
+rm -f "$T/released" "$T/copy.pid"
+( sleep 15; : >"$T/released"; rm -f "$PAUSEFILE" ) </dev/null >/dev/null 2>&1 &
 watchdog=$!
-t0=$SECONDS
 run_moves 'processTheMoves did not return'
-check "the run ended within 6 s of its start" yes "$([ $((SECONDS - t0)) -le 6 ] && echo yes || echo no)"
+check "the run ended before the pause was lifted" no "$([ -e "$T/released" ] && echo yes || echo no)"
+# gone, or a zombie: the container's PID 1 never reaps an orphan
+copy=$(cat "$T/copy.pid" 2>/dev/null)
+s=$(ps -o stat= -p "$copy" 2>/dev/null)
+check "the stop ended the paused copy" yes "$([ -n "$copy" ] && { [ -z "$s" ] || [ "${s:0:1}" = Z ]; } && echo yes || echo no)"
 kill "$watchdog" 2>/dev/null
 wait "$watchdog" 2>/dev/null
 rm -f "$PAUSEFILE"
