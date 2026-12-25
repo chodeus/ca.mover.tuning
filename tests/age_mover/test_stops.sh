@@ -335,15 +335,16 @@ setpriv --reuid="$uid" bash -c "$(declare -f killtree)"'
 sleep 30 &
 echo $!
 ulimit -u 3
-killtree $!' >"$T/held" 2>/dev/null &
+killtree $!' >"$T/copy.pid" 2>/dev/null &
 stopper=$!
-within_5s test -s "$T/held"
-copy=$(cat "$T/held")
+within_5s test -s "$T/copy.pid"
+copy=$(cat "$T/copy.pid")
 within_5s copy_is T
 check "the stop holds the process" yes "$(copy_is T && echo yes || echo no)"
-while kill -0 "$stopper" 2>/dev/null; do pkill -CHLD -u "$uid"; sleep 0.1; done
+for _ in $(seq 100); do kill -0 "$stopper" 2>/dev/null || break; pkill -CHLD -u "$uid"; sleep 0.1; done
 check "the process goes on" yes "$(copy_is on && echo yes || echo no)"
 kill -KILL "$copy"
+rm -f "$T/copy.pid"
 
 # as a run killed before it wrote its pid leaves it: mover.php starts no move while the file is there
 begin "the plugin's stop, an empty pid file"

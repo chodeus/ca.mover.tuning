@@ -1095,5 +1095,5 @@ wait $! 2>/dev/null
 
 rm -rf "${ROOTS[@]}" /boot/config /var/local/emhttp /usr/local/emhttp/state /etc/unraid-version "$PIDF" "$PIDF.lock" "$HOLD" "$SOFT" "$WDFROM" "$T/scripts" \
     "$T/bin/logger" "$T/bin/rsync" "$T/logs" "$T/stop.out" "$T/start.out" "$T/start.rc" "$T/before.pid" "$T/child.pid" "$T/move.pid" "$T/terms" \
-    "$T/started"
+    "$T/started" "$T/first" "$T/listed" "$T/second"
 finish
