@@ -330,6 +330,7 @@ rm -f "$T/stop.out"
 # the kernel's limit on a user's processes, which root has not: the stop's list would be the fourth. bash tries that again
 # for 15 s, which a SIGCHLD cuts short. A random uid, as the kernel counts those of every container together
 begin "a stop that cannot start a process leaves nothing held"
+rm -f "$T/copy.pid"
 uid=$((20000 + RANDOM))
 setpriv --reuid="$uid" bash -c "$(declare -f killtree)"'
 sleep 30 &
