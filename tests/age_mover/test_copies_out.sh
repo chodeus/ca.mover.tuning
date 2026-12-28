@@ -75,11 +75,20 @@ rm /mnt/cache/sh/d/a.txt
 share_is d
 : | list
 prune
-share_is d
+share_is
 copies_are sh sh/keep.txt
 recorded user0/sh/keep.txt
 counter STALEREMOVED 1
 log_has "Removed \"/mnt/disk1/$OUT/sh/d/a.txt\", the copy of a file gone from \"/mnt/cache/sh\""
+
+out "a deleted file's folder in the share stays while it holds anything"
+copied sh/keep.txt sh/d/e/a.txt
+rm -r /mnt/cache/sh/d
+mk user0 sh/d/theirs.txt
+: | list
+prune
+share_is d d/theirs.txt
+copies_are sh sh/keep.txt
 
 out "a file put in the share at a deleted file's name stays when the deleted file's copy goes"
 copied sh/keep.txt sh/a.txt
@@ -92,10 +101,11 @@ content_is /mnt/user0/sh/a.txt theirs
 copies_are sh sh/keep.txt
 recorded user0/sh/keep.txt
 
-for tool in rsync unraid; do
-    out "a due file moves over its copy and leaves none out of the share: $tool"
+for tool in rsync move; do
+    out "a due file moves over its copy and leaves none out of the share: tool $tool" movefilesTool $tool
     copied sh/d/a.txt
     printf 'newer\n' >/mnt/cache/sh/d/a.txt
+    # Synchronize was turned off since
     [ "$tool" = rsync ] || SHARE_SYNC_SETTINGS=$'no|0|sh\n'
     row 'move from primary' f sh/d/a.txt | list
     SYNC_RECORD_OK=yes
@@ -157,6 +167,38 @@ run_moves
 content_is /mnt/user0/sh/a.txt theirs
 content_is "/mnt/disk1/$OUT/sh/a.txt" x
 counter SYNCCONFLICTFILES 1
+
+out "a changed file never goes over a different file in the share at its name, the record whole"
+copied sh/a.txt
+printf 'theirs\n' >/mnt/user0/sh/a.txt
+printf 'newer\n' >/mnt/cache/sh/a.txt
+row 'sync from primary' f sh/a.txt | list
+SYNC_RECORD_OK=yes
+run_moves
+share_is a.txt
+content_is /mnt/user0/sh/a.txt theirs
+content_is "/mnt/disk1/$OUT/sh/a.txt" x
+counter SYNCCONFLICTFILES 1
+log_has 'Not synchronized: something else is already at "/mnt/user0/sh/a.txt"'
+
+for stays in no yes; do
+    out "a file moved from another pool to the array takes its old copy with it; one that stays takes nothing: stays $stays"
+    copied sh/a.txt
+    mkdir -p /mnt/other/sh && mv /mnt/cache/sh/a.txt /mnt/other/sh/a.txt
+    printf 'newer\n' >/mnt/other/sh/a.txt
+    [ "$stays" = no ] || { standin rsync 'exit 23'; printf 'theirs\n' >/mnt/user0/sh/a.txt; }
+    row 'move unattended to secondary' f sh/a.txt | list
+    SYNC_RECORD_OK=yes
+    run_moves
+    if [ "$stays" = no ]; then
+        content_is /mnt/user0/sh/a.txt newer
+        copies_are sh
+    else
+        there /mnt/other/sh/a.txt
+        content_is /mnt/user0/sh/a.txt theirs
+        content_is "/mnt/disk1/$OUT/sh/a.txt" x
+    fi
+done
 
 out "the names of a hardlink group stay one file out of the share"
 mk cache sh/a.txt

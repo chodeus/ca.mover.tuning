@@ -2708,6 +2708,12 @@ syncRecordGone() {
     done
 }
 
+# removes folder $1 and those above it that this leaves empty, up to $2; rmdir leaves one that holds anything
+rmdirEmpty() {
+    local dir=$1
+    while [ "$dir" != "$2" ] && rmdir -- "$dir" 2>/dev/null; do dir=${dir%/*}; done
+}
+
 # sets COPY_ON to the storage with name $2 (share/path), in its folder $3 when given, on secondary storage $1: that one, or
 # for the array the first disk with it, which the share shows; false when there is none
 copyOn() {
@@ -2756,14 +2762,15 @@ copyDrop() {
     done
 }
 
-# at the end of a row: its copies go out of the share, after a move only that of a file still on its pool
+# at the end of a row: its copies go out of the share, after a move only that of a file still on the primary; the copy of
+# a moved file goes
 copiesOut() {
     local rel
     for rel in "${!COPIES_OUT[@]}"; do
-        if [[ "$ACTION" != "move "* ]] || is_there "$SOURCE/$rel"; then
+        if [[ "$ACTION" == "move "* ]] && ! is_there "$SOURCE/$rel"; then
+            ! is_there "$DESTINATION/$rel" || copyDrop "$rel"
+        elif [[ "$ACTION" == *" from primary" ]]; then
             copyOut "$rel"
-        elif is_there "$DESTINATION/$rel"; then
-            copyDrop "$rel"
         fi
     done
     COPIES_OUT=()
@@ -2778,22 +2785,21 @@ copyBack() {
     return 1
 }
 
-# before the checks of a row from primary: its names' copies go back to their places in the share, as the move or sync
-# replaces or keeps a copy there; copiesOut takes them out again. A symbolic link never replaces a file, so for one they
-# stay out. False when one cannot go back
+# before the checks of a row: the copies of its names go back into the share, where a sync or move from the primary replaces or
+# keeps them, and copiesOut takes them out again; those of a symbolic link stay out. False when one cannot go back
 copiesBack() {
     local f rel key line others=""
-    [ "$TESTMODE" != yes ] && [ "$FILETYPE" = f ] && [[ "$ACTION" == *" from primary" ]] || return 0
+    [ "$TESTMODE" != yes ] && [ "$FILETYPE" = f ] && [[ "$ACTION" == *" from primary" || "$ACTION" == *" to secondary" ]] || return 0
     for f in "${SYNCED_FILES_ARR[@]}"; do
         rel=${f#"$SOURCE/./"}
         if ! copyOn "${DESTINATION#/mnt/}" "$rel" "$COPIES_DIR"; then
             [ "$ACTION" != "sync unrecorded from primary" ] || ! is_there "$DESTINATION/$rel" || others=1
             continue
         fi
-        if is_there "$DESTINATION/$rel" || placeHeld "$rel"; then others=1; continue; fi
+        if [[ "$ACTION" != *" to secondary" ]] && { is_there "$DESTINATION/$rel" || placeHeld "$rel"; }; then others=1; continue; fi
         is_there "$SOURCE/$rel" || continue
         COPIES_OUT[$rel]=1
-        ! rowIsLink || continue
+        ! rowIsLink && [[ "$ACTION" != *" to secondary" ]] || continue
         copyBack "$rel" "$SOURCE" || return 1
         [ "$SYNC_RECORD_OK" = yes ] || continue
         # the sync's own copy, also when the record lost its line, as after a power cut: the row may replace it
@@ -2801,7 +2807,9 @@ copiesBack() {
         key=${DESTINATION#/mnt/}/$rel
         line=$(stat -c '%s|%.9Y|%.9Z' -- "$DESTINATION/$rel" 2>/dev/null) && RECORD_LINES[$key]="$line|$key"
     done
-    [ ${#COPIES_OUT[@]} -eq 0 ] || [ -n "$others" ] || [ "$ACTION" != "sync unrecorded from primary" ] || ACTION="sync from primary"
+    # what is in the place of a copy that is out of the share is not the sync's to replace
+    if [ -n "$others" ]; then ACTION=${ACTION/#sync from/sync unrecorded from}
+    elif [ ${#COPIES_OUT[@]} -gt 0 ]; then ACTION=${ACTION/#sync unrecorded/sync}; fi
 }
 
 # before the prune's first change: the record's copy on the flash drive goes, as a restart would bring back a key dropped
@@ -3038,9 +3046,10 @@ syncRecordPrune() {
                 STALEREMOVED=$((STALEREMOVED + 1))
                 mvlogger "Removed $(qp "$target"), the copy of a file gone from $(qp "$from")"
                 syncRecordChange "-$secondary/$share/$path" || return
-                # the folders this leaves empty, up to the share's own, or COPIES_DIR; rmdir leaves one that holds anything
-                path=${target%/*}
-                while [ "$path" != "$base" ] && rmdir -- "$path" 2>/dev/null; do path=${path%/*}; done
+                rmdirEmpty "${target%/*}" "$base"
+                # the folders it had in the share there, which its file's removal on the pool alone leaves
+                target=${base%/*}/$share/$path
+                [ "$base" = "$root" ] || rmdirEmpty "${target%/*}" "${base%/*}/$share"
             else
                 STALENOTREMOVED=$((STALENOTREMOVED + 1))
                 mvlogger "Warning: cannot remove $(qp "$target"), the copy of a file gone from $(qp "$from")"
@@ -4379,9 +4388,8 @@ installSweep() {
     done
 }
 
-# makes folder $1 of the share on the primary, each missing level with its source folder's owner and mode at once, as
-# rsync does: a stop before the closing folder pass leaves them so; an owner the primary refuses (exFAT) is only logged.
-# A folder the source does not have (copyBack, after a pool was replaced) is as the one above it
+# makes folder $1 of the share on the destination, each missing level with its source folder's owner and mode at once, as rsync
+# does, or those of the one above it when the source has none (copyBack); an owner refused (exFAT) is only logged
 installMkdir() {
     local p="" rest=$1/ as
     while [ -n "$rest" ]; do
@@ -5074,7 +5082,7 @@ processTheMoves() {
             # split: installNoReplace takes a row onto the primary with such a name, as for rsync, and rsync a row off a
             # synchronizing share's primary
             MOVE_SKIPS=""
-            if byUnraidMove && { { ontoShownPool && anyThere; } || { syncedOff && anyTaken; } || [ ${#COPIES_OUT[@]} -gt 0 ]; }; then
+            if byUnraidMove && { { ontoShownPool && anyThere; } || { syncedOff && anyTaken; } || { [ ${#COPIES_OUT[@]} -gt 0 ] && anyTaken; }; }; then
                 MOVE_SKIPS="Unraid's move skips a file already at its place"
             # rsync would replace another link at its place, which move leaves
             elif byUnraidMove && rowIsLink && ! anyTaken; then
