@@ -1,7 +1,7 @@
 #!/bin/bash
 # shellcheck disable=SC2034 # the settings set here are read by age_mover's functions, sourced from funcs.sh
-# The synchronized copies out of their share, in .mover_tuning_copies on their own disk: a run removes each there once its
-# file is gone.
+# The synchronized copies out of their share: a run puts each in .mover_tuning_copies on its own disk, takes it back for a
+# sync or move of its file, and removes it there once its file is gone.
 . "$(dirname "$0")/lib.sh"
 . "$(dirname "$0")/record_lib.sh"
 OUT=$COPIES_DIR
@@ -28,6 +28,47 @@ prune() {
     run_moves
 }
 
+out "a synchronized file's copy goes out of the share, its folder keeps its date"
+mk cache sh/d/a.txt
+old sh/d/a.txt
+touch -d @1500000000 /mnt/cache/sh/d
+plan sh/d/a.txt
+actions "sync unrecorded from primary: sh/d/a.txt"
+run_moves
+cache_is sh sh/d sh/d/a.txt
+share_is d
+copies_are sh sh/d sh/d/a.txt
+content_is "/mnt/disk1/$OUT/sh/d/a.txt" x
+recorded user0/sh/d/a.txt
+check "$OUT is root's alone" "700 0:0" "$(stat -c '%a %u:%g' "/mnt/disk1/$OUT")"
+check "the folder on the array has its file's folder's date" 1500000000 "$(stat -c %Y /mnt/user0/sh/d)"
+counter MOVEDFILES 1
+log_lacks Warning
+plan sh/d/a.txt
+actions "keep on primary: sh/d/a.txt"
+
+out "a file changed since its sync goes over its copy, which is out of the share again"
+copied sh/d/a.txt
+printf 'newer\n' >/mnt/cache/sh/d/a.txt
+row 'sync from primary' f sh/d/a.txt | list
+SYNC_RECORD_OK=yes
+run_moves
+share_is d
+copies_are sh sh/d sh/d/a.txt
+content_is "/mnt/disk1/$OUT/sh/d/a.txt" newer
+recorded user0/sh/d/a.txt
+counter MOVEDFILES 1
+
+out "an older copy on another disk goes once a newer one is out of the share"
+copied sh/a.txt
+mkdir -p "/mnt/disk2/$OUT/sh" && printf 'older\n' >"/mnt/disk2/$OUT/sh/a.txt"
+printf 'newer\n' >/mnt/cache/sh/a.txt
+row 'sync from primary' f sh/a.txt | list
+SYNC_RECORD_OK=yes
+run_moves
+content_is "/mnt/disk1/$OUT/sh/a.txt" newer
+gone "/mnt/disk2/$OUT/sh/a.txt"
+
 out "a file deleted from the primary shows nothing at its name, and the next run removes its copy"
 copied sh/keep.txt sh/d/a.txt
 rm /mnt/cache/sh/d/a.txt
@@ -51,13 +92,151 @@ content_is /mnt/user0/sh/a.txt theirs
 copies_are sh sh/keep.txt
 recorded user0/sh/keep.txt
 
-out "Test Mode removes no copy" testmode yes
+for tool in rsync unraid; do
+    out "a due file moves over its copy and leaves none out of the share: $tool"
+    copied sh/d/a.txt
+    printf 'newer\n' >/mnt/cache/sh/d/a.txt
+    [ "$tool" = rsync ] || SHARE_SYNC_SETTINGS=$'no|0|sh\n'
+    row 'move from primary' f sh/d/a.txt | list
+    SYNC_RECORD_OK=yes
+    run_moves
+    share_is d d/a.txt
+    content_is /mnt/user0/sh/d/a.txt newer
+    gone /mnt/cache/sh/d/a.txt
+    gone "/mnt/disk1/$OUT/sh/d/a.txt"
+    counter NOTMOVEDFILES 0
+done
+
+out "a due file that does not move has its copy out of the share again"
+copied sh/a.txt
+printf 'newer\n' >/mnt/cache/sh/a.txt
+standin rsync 'exit 23'
+row 'move from primary' f sh/a.txt | list
+SYNC_RECORD_OK=yes
+run_moves
+there /mnt/cache/sh/a.txt
+share_is
+copies_are sh sh/a.txt
+recorded user0/sh/a.txt
+counter NOTMOVEDFILES 1
+
+out "a copy the record lost, as after a power cut, is the sync's own: its changed file goes over it"
+copied sh/a.txt
+: >"$SYNC_RECORD"
+printf 'newer\n' >/mnt/cache/sh/a.txt
+old sh/a.txt
+plan sh/a.txt
+actions "sync unrecorded from primary: sh/a.txt"
+run_moves
+share_is
+copies_are sh sh/a.txt
+content_is "/mnt/disk1/$OUT/sh/a.txt" newer
+recorded user0/sh/a.txt
+counter SYNCCONFLICTFILES 0
+
+out "a due file moves over its copy when the record lost it too"
+copied sh/a.txt
+: >"$SYNC_RECORD"
+printf 'newer\n' >/mnt/cache/sh/a.txt
+row 'move from primary' f sh/a.txt | list
+SYNC_RECORD_OK=yes
+run_moves
+share_is a.txt
+content_is /mnt/user0/sh/a.txt newer
+gone /mnt/cache/sh/a.txt
+copies_are sh
+
+out "a different file in the share at a synchronized file's name is left, and so is the copy"
+copied sh/a.txt
+printf 'theirs\n' >/mnt/user0/sh/a.txt
+printf 'newer\n' >/mnt/cache/sh/a.txt
+old sh/a.txt
+: >"$SYNC_RECORD"
+plan sh/a.txt
+run_moves
+content_is /mnt/user0/sh/a.txt theirs
+content_is "/mnt/disk1/$OUT/sh/a.txt" x
+counter SYNCCONFLICTFILES 1
+
+out "the names of a hardlink group stay one file out of the share"
+mk cache sh/a.txt
+ln /mnt/cache/sh/a.txt /mnt/cache/sh/b.txt
+plan sh/a.txt sh/b.txt
+run_moves
+share_is
+copies_are sh sh/a.txt sh/b.txt
+one_file "/mnt/disk1/$OUT/sh/a.txt" "/mnt/disk1/$OUT/sh/b.txt"
+
+out "a stop while a file is copied leaves its copy out of the share"
+mk cache sh/a.txt
+plan sh/a.txt
+after_first_rsync "touch '$SOFTSTOPFILE'"
+run_moves
+share_is
+copies_are sh sh/a.txt
+
+# the run is stopped as rsync ends, before it notes the copy
+for who in run plugin; do
+    out "a stop ($who) as a changed file is copied leaves its copy out of the share"
+    copied sh/a.txt
+    printf 'newer\n' >/mnt/cache/sh/a.txt
+    row 'sync from primary' f sh/a.txt | list
+    SYNC_RECORD_OK=yes
+    # the trap openRun sets before the moves
+    force_turbo() { trap runExit EXIT; }
+    if [ "$who" = plugin ]; then after_first_rsync "trap '' TERM; $(stop_hook plugin)"; else after_first_rsync "$(stop_hook run)"; fi
+    run_moves 'processTheMoves did not return'
+    . "$T/funcs.sh"
+    [ "$who" = run ] || for _ in $(seq 100); do grep -qs 'mover: stopped' "$T/stop.out" && break; sleep 0.1; done
+    rm -f "$T/stop.out"
+    share_is
+    copies_are sh sh/a.txt
+    recorded user0/sh/a.txt
+done
+
+for why in link dataset; do
+    out "copies that cannot go out stay in the share, and the log says so once: $why"
+    mk cache sh/a.txt sh/b.txt
+    if [ "$why" = link ]; then
+        mkdir "$T/elsewhere.$why" && ln -s "$T/elsewhere.$why" "/mnt/disk1/$OUT"
+        said='is a link'
+    else
+        # a stand-in stat: the share's folder on another file system, as a ZFS dataset
+        standin stat "case \"\$*\" in '-c %d -- /mnt/disk1/$OUT /mnt/disk1/sh/'*) printf '1\\n2\\n'; exit ;; esac"
+        said='the share is a file system of its own there'
+    fi
+    plan sh/a.txt sh/b.txt
+    run_moves
+    rm -f "$T/bin/stat"
+    hash -r
+    share_is a.txt b.txt
+    recorded user0/sh/a.txt user0/sh/b.txt
+    log_count 1 'stays in the share, which shows it once its file is deleted, moved or renamed'
+    log_has "$said"
+    counter MOVEDFILES 2
+done
+
+out "$OUT is closed to others again after Unraid's New Permissions opened it"
+copied sh/a.txt
+chmod 777 "/mnt/disk1/$OUT"
+mk cache sh/b.txt
+row 'sync from primary' f sh/b.txt | list
+SYNC_RECORD_OK=yes
+run_moves
+check "$OUT is root's alone" "700 0:0" "$(stat -c '%a %u:%g' "/mnt/disk1/$OUT")"
+
+out "Test Mode puts no copy back, takes none out and removes none" testmode yes
 copied sh/keep.txt sh/gone.txt
 rm /mnt/cache/sh/gone.txt
-: | list
+printf 'newer\n' >/mnt/cache/sh/keep.txt
+mk cache sh/new.txt
+{ row 'sync from primary' f sh/keep.txt; row 'sync unrecorded from primary' f sh/new.txt; } | list
+was=$(stat -c %.9Z "/mnt/disk1/$OUT/sh/keep.txt")
 prune
+check "the copy was not renamed" "$was" "$(stat -c %.9Z "/mnt/disk1/$OUT/sh/keep.txt")"
 share_is
 copies_are sh sh/gone.txt sh/keep.txt
+content_is "/mnt/disk1/$OUT/sh/keep.txt" x
 log_has "TEST MODE: Would remove \"/mnt/disk1/$OUT/sh/gone.txt\""
 
 out "the copies of a pool that was replaced go back into the share as its files"
