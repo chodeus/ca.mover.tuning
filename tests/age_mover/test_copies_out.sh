@@ -34,11 +34,20 @@ rm /mnt/cache/sh/d/a.txt
 share_is d
 : | list
 prune
-share_is d
+share_is
 copies_are sh sh/keep.txt
 recorded user0/sh/keep.txt
 counter STALEREMOVED 1
 log_has "Removed \"/mnt/disk1/$OUT/sh/d/a.txt\", the copy of a file gone from \"/mnt/cache/sh\""
+
+out "a deleted file's folder in the share stays while it holds anything"
+copied sh/keep.txt sh/d/e/a.txt
+rm -r /mnt/cache/sh/d
+mk user0 sh/d/theirs.txt
+: | list
+prune
+share_is d d/theirs.txt
+copies_are sh sh/keep.txt
 
 out "a file put in the share at a deleted file's name stays when the deleted file's copy goes"
 copied sh/keep.txt sh/a.txt

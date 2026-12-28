@@ -2703,6 +2703,12 @@ syncRecordGone() {
     done
 }
 
+# removes folder $1 and those above it that this leaves empty, up to $2; rmdir leaves one that holds anything
+rmdirEmpty() {
+    local dir=$1
+    while [ "$dir" != "$2" ] && rmdir -- "$dir" 2>/dev/null; do dir=${dir%/*}; done
+}
+
 # sets COPY_ON to the storage with name $2 (share/path), in its folder $3 when given, on secondary storage $1: that one, or
 # for the array the first disk with it, which the share shows; false when there is none
 copyOn() {
@@ -2956,9 +2962,10 @@ syncRecordPrune() {
                 STALEREMOVED=$((STALEREMOVED + 1))
                 mvlogger "Removed $(qp "$target"), the copy of a file gone from $(qp "$from")"
                 syncRecordChange "-$secondary/$share/$path" || return
-                # the folders this leaves empty, up to the share's own, or COPIES_DIR; rmdir leaves one that holds anything
-                path=${target%/*}
-                while [ "$path" != "$base" ] && rmdir -- "$path" 2>/dev/null; do path=${path%/*}; done
+                rmdirEmpty "${target%/*}" "$base"
+                # the folders it had in the share there, which its file's removal on the pool alone leaves
+                target=${base%/*}/$share/$path
+                [ "$base" = "$root" ] || rmdirEmpty "${target%/*}" "${base%/*}/$share"
             else
                 STALENOTREMOVED=$((STALENOTREMOVED + 1))
                 mvlogger "Warning: cannot remove $(qp "$target"), the copy of a file gone from $(qp "$from")"
@@ -4292,9 +4299,8 @@ installSweep() {
     done
 }
 
-# makes folder $1 of the share on the primary, each missing level with its source folder's owner and mode at once, as
-# rsync does: a stop before the closing folder pass leaves them so; an owner the primary refuses (exFAT) is only logged.
-# A folder the source does not have (copyBack, after a pool was replaced) is as the one above it
+# makes folder $1 of the share on the destination, each missing level with its source folder's owner and mode at once, as rsync
+# does, or those of the one above it when the source has none (copyBack); an owner refused (exFAT) is only logged
 installMkdir() {
     local p="" rest=$1/ as
     while [ -n "$rest" ]; do
