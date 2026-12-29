@@ -699,6 +699,21 @@ actions "sync unrecorded from primary: sh/A
 keep on primary: sh/b.txt"
 recorded user0/sh/b.txt
 
+# an array stop during the next run reads the changes alone, which that run took into the record at its start
+for mode in no yes; do for change in -user0/sh/moved.txt '+2|1.0|1.0|user0/sh/new.txt'; do
+    begin "a run that finds $change of a stopped one keeps no copy on the flash drive that names a dropped file (testmode $mode)" \
+        synchronizeCache yes testmode $mode
+    mkdir -p "$T/record" "${SYNC_RECORD_FLASH%/*}"
+    printf '%s\n' '2|1.0|1.0|user0/sh/moved.txt' '2|1.0|1.0|user0/sh/kept.txt' | tee "$SYNC_RECORD" | gzip >"$SYNC_RECORD_FLASH"
+    printf '%s\n' "$change" >"$SYNC_RECORD.changes"
+    plan
+    case $mode.$change in
+    no.-*) recorded user0/sh/kept.txt; check "the copy that names the moved file is gone" no "$([ -e "$SYNC_RECORD_FLASH" ] && echo yes || echo no)" ;;
+    yes.-*) recorded user0/sh/kept.txt; check "test mode leaves the copy" "user0/sh/moved.txt user0/sh/kept.txt" "$(zcat "$SYNC_RECORD_FLASH" | sed 's/.*|//' | paste -sd' ')" ;;
+    *) recorded user0/sh/kept.txt user0/sh/moved.txt user0/sh/new.txt; check "the copy stays" yes "$([ -e "$SYNC_RECORD_FLASH" ] && echo yes || echo no)" ;;
+    esac
+done; done
+
 begin "the next load removes a temporary record a stopped merge left, and keeps the changes" synchronizeCache yes
 mkdir -p "$T/record"
 printf 'x\n' >"$SYNC_RECORD.Ab12Cd"

@@ -2514,7 +2514,11 @@ syncRecordMerge() {
     case $rc in
     0 | 4)
         mv -f "$tmp" "$SYNC_RECORD" || { rm -f "$tmp"; return 1; }
-        [ "$rc" = 0 ] || RECORD_DROPPED=now
+        if [ "$rc" = 4 ]; then
+            RECORD_DROPPED=now
+            # the copy on the flash drive still names what the record dropped: gone until a save
+            [ "$TESTMODE" = yes ] || syncRecordDrop
+        fi
         ;;
     # no line changed: the record keeps its date, which syncRecordSave reads as its last change
     3) rm -f "$tmp" ;;
@@ -3518,8 +3522,7 @@ syncRecordPrune() {
 # the record's end of a run: its changes, then the stale copies' removal and its changes, then the copy on the flash drive
 syncRecordFinish() {
     [ "$SYNC_RECORD_OK" = yes ] || { copiesStayed; return 0; }
-    # the copy on the flash drive still names what the run dropped: gone until the save, for an array stop in between
-    if syncRecordMerge && { [ -z "$RECORD_DROPPED" ] || syncRecordDrop; syncRecordPrune; syncRecordMerge; }; then
+    if syncRecordMerge && { syncRecordPrune; syncRecordMerge; }; then
         syncRecordSave "$RECORD_DROPPED"
     else
         mvlogger "Warning: cannot update the sync record $(qp "$SYNC_RECORD"): the next run tries again"
