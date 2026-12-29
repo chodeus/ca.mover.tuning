@@ -82,6 +82,59 @@ copies_are sh sh/a.txt
 recorded user0/sh/a.txt
 counter NOTMOVEDFILES 1
 
+out "a due file that gains a name as it moves keeps the record line of its copy, whose removal later finds it"
+copied sh/a.txt sh/keep.txt
+apart
+after_first_rsync 'ln /mnt/cache/sh/a.txt /mnt/cache/sh/b.txt'
+row 'move from primary' f sh/a.txt | list
+SYNC_RECORD_OK=yes
+run_moves
+there /mnt/cache/sh/a.txt
+share_is
+recorded user0/sh/a.txt user0/sh/keep.txt
+rm /mnt/cache/sh/a.txt /mnt/cache/sh/b.txt
+: | list
+prune
+copies_are sh sh/keep.txt
+together
+
+for was in none older; do
+    out "a file deleted as it is synchronized does not show again, and no copy of it is left: copy before $was"
+    if [ $was = none ]; then
+        mk cache sh/a.txt sh/keep.txt
+    else
+        copied sh/a.txt sh/keep.txt
+        printf 'newer\n' >/mnt/cache/sh/a.txt
+    fi
+    apart
+    standin cp "echo cp >>'$T/copies'"
+    rm -f "$T/copies"
+    after_first_rsync 'rm /mnt/cache/sh/a.txt'
+    row 'sync from primary' f sh/a.txt | list
+    SYNC_RECORD_OK=yes
+    run_moves
+    share_is
+    check "it is not copied first" no "$([ -e "$T/copies" ] && echo yes || echo no)"
+    log_count 1 'Gone as it was synchronized, so its copy goes too: "/mnt/disk1/sh/a.txt"'
+    : | list
+    prune
+    share_is
+    [ $was = none ] || copies_are sh sh/keep.txt
+    counter STALESHOWN 0
+    log_lacks Warning
+    together
+done
+
+out "the copy of a file stays when its pool goes as it is synchronized"
+mk cache sh/a.txt
+apart
+after_first_rsync 'mv /mnt/cache /mnt/none'
+plan sh/a.txt
+run_moves
+share_is a.txt
+mv /mnt/none /mnt/cache
+together
+
 out "the names of a hardlink group stay one file out of the share, and a link stays a link"
 mk cache sh/a.txt
 ln /mnt/cache/sh/a.txt /mnt/cache/sh/b.txt
@@ -238,7 +291,7 @@ for by in sync end; do
     together
 done
 
-for why in room fails changes old; do
+for why in room fails dies changes old; do
     out "a copy that cannot go out stays whole in the share, no older one stays out of it, and the log says why once: $why"
     copied sh/a.txt sh/b.txt
     printf 'newer\n' | tee /mnt/cache/sh/a.txt >/mnt/cache/sh/b.txt
@@ -254,6 +307,11 @@ $(sed '1d;$d' "$T/bin/stat")"
         # shellcheck disable=SC2016 # the stand-in expands its own
         standin cp 'printf n >"${!#}"; echo "cp: error writing: Input/output error" >&2; exit 1'
         said='cp: error writing: Input/output error'
+        ;;
+    dies)
+        # shellcheck disable=SC2016 # as above
+        standin cp 'kill -KILL $$'
+        said='cp ended before it was done'
         ;;
     changes)
         # shellcheck disable=SC2016 # as above
@@ -347,4 +405,20 @@ no_part
 recorded
 
 together
+out "copies that cannot go back for want of room are named up to the log's limit for a list, the rest counted"
+many=()
+for i in {1..120}; do many+=("sh/f$i.txt"); done
+copied "${many[@]}"
+rm -r /mnt/cache/sh
+mk cache sh/new.txt
+apart
+standin stat "[ \"\$1 \$2\" != '-f -c' ] || { echo '0 1'; exit; }
+$(sed '1d;$d' "$T/bin/stat" 2>/dev/null)"
+: | list
+prune 1500000000.000000000
+log_count 100 'Warning: could not put'
+log_count 1 'Also not put back: 20 more copies, not listed'
+log_lacks "as the share's files"
+together
+
 finish

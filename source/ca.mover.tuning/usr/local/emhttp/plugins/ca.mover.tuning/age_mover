@@ -147,6 +147,7 @@ STALENOTREMOVED=0
 STALEKEPT=0
 STALESHOWN=0
 DIFFERNAMES=0
+BACKFAILED=0
 LINKEDFILES=0
 REPLACEDFILES=0
 SYNCFAILED=0
@@ -2797,7 +2798,8 @@ copyMove() {
             why="not enough free space there for a second copy while it goes"
         else
             copyWatchStart rsync
-            why=$(cp -a --remove-destination -- "$1" "$COPY_TMP" 2>&1) && why=""
+            # killed, it says nothing
+            if why=$(cp -a --remove-destination -- "$1" "$COPY_TMP" 2>&1); then why=""; else why=${why:-cp ended before it was done}; fi
             copyWatchStop
             [ -n "$why" ] || same_copy "$1" "$COPY_TMP" || why="it changed as it was copied"
         fi
@@ -2815,8 +2817,8 @@ copyMove() {
     return 1
 }
 
-# takes the copy of name $1 (share/path) out of the share, to COPIES_DIR on its own disk or pool, while the command from $2 on
-# says that the share does not show it; false when there is none, or when it cannot go and stays, in COPIES_STAY
+# takes the copy of name $1 (share/path) out of the share, to COPIES_DIR on its own disk or pool; copyMove gets the command from
+# $2 on, whether the share still hides it. False when there is none, or when it cannot go and stays, in COPIES_STAY
 copyOut() {
     # not at: copyHidden reads copiesLeave's
     local from top why=""
@@ -2839,7 +2841,8 @@ copyOut() {
     return 1
 }
 
-# at the end of a run, a copy a disk or pool that copyOut left in the share and that is still there
+# at the end of a run, a copy a disk or pool that copyOut left in the share and that is still there, and how many more than
+# those the log names copyBack could not put back
 copiesStayed() {
     local stay
     for stay in "${COPIES_STAY[@]}"; do
@@ -2847,6 +2850,8 @@ copiesStayed() {
             mvlogger "Warning: the synchronized copy $(qp "${stay#*$'\n'}") stays in the share, which shows it once its file is deleted, moved or renamed (${stay%%$'\n'*}). The log names one such copy a disk or pool."
     done
     COPIES_STAY=()
+    [ "$BACKFAILED" -le "$DIFFER_LIST_MAX" ] || mvlogger "Also not put back: $((BACKFAILED - DIFFER_LIST_MAX)) more copies, not listed"
+    BACKFAILED=0
 }
 
 # whether something still hides copiesLeave's copy $rel from who opens the share: its file, or what was in its way at the scan
@@ -2931,6 +2936,17 @@ copyDrop() {
     done
 }
 
+# removes the copies of the sync row's name $1 whose file went as it was sent, where copyMove would take minutes in which the
+# share shows this row's; false when it is there, cannot be checked, or its share's folder went too, as with the pool
+copyGone() {
+    local said
+    ! is_there "$SOURCE/$1" && copyOn "${DESTINATION#/mnt/}" "$1" && copyApart "$1" && [ -d "$SOURCE/${1%%/*}" ] &&
+        syncRecordGone "$1" "$SOURCE" || return 1
+    mvlogger "Gone as it was synchronized, so its copy goes too: $(qp "$COPY_ON/$1")"
+    logged rm -f -- "$COPY_ON/$1"
+    copyDrop "$1"
+}
+
 # at the end of a row: its copies go out of the share, after a move only that of a file still on the primary; the copy of
 # a moved file goes, unless it is that of the primary's own file at that name
 copiesOut() {
@@ -2938,7 +2954,7 @@ copiesOut() {
     for rel in "${!COPIES_OUT[@]}"; do
         if [[ "$ACTION" == "move "* ]] && ! is_there "$SOURCE/$rel"; then
             ! is_there "$DESTINATION/$rel" || is_there "/mnt/$PRIMARYSTORAGENAME/$rel" || copyDrop "$rel"
-        elif [[ "$ACTION" == *" from primary" ]] && copyOut "$rel" is_there "$SOURCE/$rel"; then
+        elif [[ "$ACTION" == *" from primary" ]] && { copyGone "$rel" || copyOut "$rel" is_there "$SOURCE/$rel"; }; then
             folderDatesNoteAt "$COPY_ON" "$rel"
         fi
     done
@@ -2950,7 +2966,9 @@ copiesOut() {
 copyBack() {
     local SOURCE=$2 DESTINATION=$COPY_ON at=$COPY_ON/$COPIES_DIR/$1 why=""
     if installMkdir "${1%/*}" && ! is_there "$COPY_ON/$1" && copyMove "$at" "$COPY_ON/$1" -n; then return 0; fi
-    mvlogger "Warning: could not put $(qp "$at") back at $(qp "$COPY_ON/$1")${why:+ (${why%%$'\n'*})}"
+    BACKFAILED=$((BACKFAILED + 1))
+    [ "$BACKFAILED" -gt "$DIFFER_LIST_MAX" ] ||
+        mvlogger "Warning: could not put $(qp "$at") back at $(qp "$COPY_ON/$1")${why:+ (${why%%$'\n'*})}"
     return 1
 }
 
@@ -3147,8 +3165,7 @@ syncRecordPrune() {
                 if is_file "$root/$path"; then
                     kept=$((kept + 1))
                 elif copyOn "$secondary" "$share/$path" "$COPIES_DIR"; then
-                    kept=$((kept + 1))
-                    [ "$TESTMODE" = yes ] || copyBack "$share/$path" "/mnt/$pool" || back=""
+                    if [ "$TESTMODE" = yes ] || copyBack "$share/$path" "/mnt/$pool"; then kept=$((kept + 1)); else back=""; fi
                 fi
                 continue
             fi
@@ -4225,7 +4242,7 @@ rsyncMove() {
         # now, goes; for a name that left, only while the file keeps another
         now=$(sizeTimeNs "$SOURCE/$rel")
         [ -n "${made[$rel]}" ] && { copyOf "$to" "${was[$rel]}" || copyOf "$to" "$now"; } &&
-            { is_there "$SOURCE/$rel" || keepsAName; } && logged rm -f -- "$to" && continue
+            { is_there "$SOURCE/$rel" || keepsAName; } && logged rm -f -- "$to"
         if is_there "$SOURCE/$rel"; then
             syncRecordKept "$rel" "${SENT[$rel]}"
         elif copyOf "$to" "${was[$rel]}"; then
