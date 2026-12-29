@@ -125,6 +125,23 @@ for was in none older; do
     together
 done
 
+out "a file saved over the copy of one deleted as it is synchronized stays, as the share's own"
+mk cache sh/a.txt sh/keep.txt
+apart
+after_first_rsync 'rm /mnt/cache/sh/a.txt'
+row 'sync from primary' f sh/a.txt | list
+SYNC_RECORD_OK=yes
+noted=$(declare -f syncRecordNote)
+eval "${noted/syncRecordNote/noteOf}"
+syncRecordNote() { noteOf "$@"; printf 'mine\n' >/mnt/disk1/sh/a.txt; }
+run_moves
+eval "$noted"
+share_is a.txt
+content_is /mnt/disk1/sh/a.txt mine
+log_lacks 'its copy goes too'
+no_part
+together
+
 out "the copy of a file stays when its pool goes as it is synchronized"
 mk cache sh/a.txt
 apart

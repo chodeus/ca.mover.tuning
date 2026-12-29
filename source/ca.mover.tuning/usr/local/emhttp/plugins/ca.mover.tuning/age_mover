@@ -187,7 +187,7 @@ declare -A POOL_FSTYPE_CACHE=()
 declare -A VIEW_DROPPED=()
 declare -A TEST_SYNCED=()
 declare -A TEST_ORIGIN=()
-# the names (share/path) of the row in hand whose copies copiesOut takes out of the share
+# the names (share/path) of the row in hand whose copies copiesOut takes out of the share; of one just noted, what was noted
 declare -A COPIES_OUT=()
 # the COPIES_DIR folders this run checked, and "reason<newline>path" of the last copy it could not take out of a share, by storage
 declare -A COPIES_READY=()
@@ -2481,7 +2481,7 @@ syncRecordNote() {
 syncRecordCopyNote() {
     local line
     line=$(stat -c '%s|%.9Y|%.9Z' -- "${3-$DESTINATION}/$1" 2>/dev/null) && [ "${line%%.*}" = "$2" ] || return 0
-    syncRecordChange "+$line|${DESTINATION#/mnt/}/$1" && COPIES_OUT[$1]=1
+    syncRecordChange "+$line|${DESTINATION#/mnt/}/$1" && COPIES_OUT[$1]=$line
 }
 
 # appends $1 to the record's changes; a failed write ends this run's recording
@@ -2937,11 +2937,11 @@ copyDrop() {
 }
 
 # removes the copies of the sync row's name $1 whose file went as it was sent, where copyMove would take minutes in which the
-# share shows this row's; false when it is there, cannot be checked, or its share's folder went too, as with the pool
+# share shows this row's; false when that is not as it was noted, or the file is there, cannot be checked or went with the pool
 copyGone() {
     local said
     ! is_there "$SOURCE/$1" && copyOn "${DESTINATION#/mnt/}" "$1" && copyApart "$1" && [ -d "$SOURCE/${1%%/*}" ] &&
-        syncRecordGone "$1" "$SOURCE" || return 1
+        syncRecordGone "$1" "$SOURCE" && [ "$(stat -c '%s|%.9Y|%.9Z' -- "$COPY_ON/$1" 2>/dev/null)" = "${COPIES_OUT[$1]}" ] || return 1
     mvlogger "Gone as it was synchronized, so its copy goes too: $(qp "$COPY_ON/$1")"
     logged rm -f -- "$COPY_ON/$1"
     copyDrop "$1"
