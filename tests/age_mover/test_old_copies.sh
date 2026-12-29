@@ -470,6 +470,7 @@ begin "an awk that fails with no word on stderr: the share saved as due, a warni
 synced_before
 twin cache sh/new.txt sh/old.txt
 # it reads its walks to their end first, as one that quits at once can leave them starting after the run cleaned up
+# shellcheck disable=SC2016 # the stand-in expands its own $f
 stand_in awk "-v ROOT=/mnt/user0/sh" 'for f; do [[ $f != /dev/fd/* ]] || cat "$f" >/dev/null; done; exit 1'
 looked
 saved_due sh

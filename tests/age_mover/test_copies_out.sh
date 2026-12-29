@@ -15,6 +15,9 @@ out() {
 share_is() { check "share sh on the array holds exactly${*:+ $*}" "$( (($#)) && printf '%s\n' "$@" | LC_ALL=C sort)" "$(tree user0/sh)"; }
 # copies_are [share/path]...: exactly these files and folders out of the shares
 copies_are() { check "$OUT holds exactly${*:+ $*}" "$( (($#)) && printf '%s\n' "$@" | LC_ALL=C sort)" "$(tree "user0/$OUT")"; }
+# the moves end as a run's do, with the trap openRun sets before them; funcs.sh undoes it
+# shellcheck disable=SC2329 # processTheMoves calls it
+as_a_run() { force_turbo() { trap runExit EXIT; }; }
 # copied <share/path>...: a kept file on the primary and its recorded copy out of the share, as a run leaves them
 copied() {
     local p
@@ -255,9 +258,7 @@ for who in run plugin; do
     printf 'newer\n' >/mnt/cache/sh/a.txt
     row 'sync from primary' f sh/a.txt | list
     SYNC_RECORD_OK=yes
-    # the trap openRun sets before the moves
-    # shellcheck disable=SC2329 # processTheMoves calls it
-    force_turbo() { trap runExit EXIT; }
+    as_a_run
     if [ "$who" = plugin ]; then after_first_rsync "trap '' TERM; $(stop_hook plugin)"; else after_first_rsync "$(stop_hook run)"; fi
     run_moves 'processTheMoves did not return'
     . "$T/funcs.sh"
@@ -274,7 +275,7 @@ printf 'newer\n' >/mnt/cache/sh/a.txt
 row 'sync from primary' f sh/a.txt | list
 SYNC_RECORD_OK=yes AFTER_DUE=$T/after.sh
 printf '#!/bin/bash\necho ran >"%s"\n' "$T/after.ran" >"$T/after.sh" && chmod 755 "$T/after.sh"
-force_turbo() { trap runExit EXIT; }
+as_a_run
 # the other mover has moved the file by the time it ends: the one in the share is its only one
 after_first_rsync "(exec -a with_scripts sleep 2) </dev/null >/dev/null 2>&1 & echo \$! >'$T/scripts.pid'; rm /mnt/cache/sh/a.txt; $(stop_hook run)"
 run_moves 'processTheMoves did not return'
@@ -326,8 +327,7 @@ copied sh/a.txt
 printf 'newer\n' >/mnt/cache/sh/a.txt
 row 'sync from primary' f sh/a.txt | list
 SYNC_RECORD_OK=yes
-# shellcheck disable=SC2329 # processTheMoves calls it
-force_turbo() { trap runExit EXIT; }
+as_a_run
 after_first_rsync "mv '/mnt/disk1/$OUT' '$T/elsewhere.stop' && ln -s '$T/elsewhere.stop' '/mnt/disk1/$OUT'; $(stop_hook run)"
 run_moves 'processTheMoves did not return'
 . "$T/funcs.sh"
