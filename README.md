@@ -121,7 +121,9 @@ If an error occurs while copying a file, the partial file, if present, is delete
 
 When a synchronized file is deleted or renamed on Primary, a later run removes its copy from `.mover_tuning_copies` (**Remove stale copies on Secondary**). The folders on Secondary that this leaves empty go too, all but the share's own.
 
-A run never removes a copy the share shows, as one an older version left there: it takes it out of the share while its file is on Primary, and otherwise leaves it as the share's file. The log names each it leaves (at most 100 a run), and a notice counts them: delete those of files you deleted or renamed.
+A run never removes a copy the share shows, as one an older version left there. While its file is on Primary, the run takes the copy out of the share. Otherwise it leaves the copy as the share's file, and a notice counts these: the log names at most 100 of them a run, and later runs name the rest. Delete those of files you deleted or renamed.
+
+When the share shows a folder at the file's name instead, the copy is in the way of that folder's files on Secondary: a run takes it out of the share, and a later run removes it. One that cannot be taken out, as one changed since its sync, stays, and the log and a notice of each run say so until it is gone.
 
 These copies are kept too:
 

@@ -356,21 +356,92 @@ prune
 copies_are sh sh/d sh/d/a.txt sh/d/b.txt
 log_lacks 'taking the synchronized copies'
 
-out "the copy an older version left in the share goes out of it when a folder took its file's name, and the next run removes it"
+for pool in cache other; do
+    out "the copy an older version left in the share goes out of it when a folder on pool $pool took its file's name there, and the next run removes it"
+    inside sh/keep.txt sh/a
+    rm /mnt/cache/sh/a
+    mk $pool sh/a/in.txt
+    shown_from $pool
+    : | list
+    prune
+    share_is
+    copies_are sh sh/a sh/keep.txt
+    recorded user0/sh/a user0/sh/keep.txt
+    counter STALEREMOVED 0
+    counter STALESHOWN 0
+    prune
+    share_is
+    copies_are sh sh/keep.txt
+    recorded user0/sh/keep.txt
+    counter STALEREMOVED 1
+done
+
+out "a copy the share shows, not the folder another pool holds at its name, stays as the share's file"
 inside sh/keep.txt sh/a
 rm /mnt/cache/sh/a
-mk cache sh/a/in.txt
+mk other sh/a/in.txt
+shown_from user0
 : | list
 prune
-share_is
-copies_are sh sh/a sh/keep.txt
-recorded user0/sh/a user0/sh/keep.txt
-counter STALEREMOVED 0
-prune
-share_is
+share_is a
 copies_are sh sh/keep.txt
 recorded user0/sh/keep.txt
-counter STALEREMOVED 1
+counter STALESHOWN 1
+
+out "the copy of a link to a folder, which the share shows since the link is gone, stays as the share's"
+mkdir -p /mnt/cache/sh "$T/linked"
+ln -s "$T/linked" /mnt/cache/sh/l
+copy_of sh/l && line_of sh/l >>"$SYNC_RECORD"
+inside sh/keep.txt
+rm /mnt/cache/sh/l
+shown_from user0
+: | list
+prune
+share_is l
+copies_are sh sh/keep.txt
+recorded user0/sh/keep.txt
+counter STALESHOWN 1
+
+for why in link dataset changed unread; do
+    out "a copy that cannot go out of the share, in the way of a folder that took its file's name, is named and counted by each run: $why"
+    inside sh/keep.txt sh/a sh/b
+    rm /mnt/cache/sh/a
+    mk cache sh/a/in.txt
+    shown_from cache
+    in_share=(a b keep.txt)
+    case $why in
+    link)
+        mkdir "$T/elsewhere.way" && ln -s "$T/elsewhere.way" "/mnt/disk1/$OUT"
+        said="\"/mnt/disk1/$OUT\" is a link"
+        ;;
+    dataset)
+        standin stat "case \"\$*\" in '-c %d -- /mnt/disk1/$OUT /mnt/disk1/sh/'*) printf '1\\n2\\n'; exit ;; '-c %d -- /mnt/disk1/sh') echo 2; exit ;; esac"
+        said='the share is a file system of its own there'
+        ;;
+    changed)
+        printf 'theirs\n' >/mnt/user0/sh/a
+        said='it changed since its sync or was put there after it, or a link leads to it' in_share=(a)
+        ;;
+    unread)
+        standin stat "case \"\$*\" in *'%s|%.9Y -- /mnt/disk1/sh/a') echo \"stat: cannot stat '/mnt/disk1/sh/a': Input/output error\" >&2; exit 1 ;; esac"
+        said="stat: cannot stat '/mnt/disk1/sh/a': Input/output error" in_share=(a)
+        ;;
+    esac
+    : | list
+    for mode in yes no no; do
+        # only a real run makes the folder, and so finds a link in its place
+        [ "$mode$why" != yeslink ] || continue
+        STALENOTREMOVED=0 TESTMODE=$mode
+        prune
+        recorded user0/sh/a user0/sh/b user0/sh/keep.txt
+        counter STALENOTREMOVED 1
+        counter STALESHOWN 0
+        log_count 1 "Warning: kept \"/mnt/disk1/sh/a\" in the share, in the way of the files of the folder that has its file's name now: $said"
+    done
+    share_is "${in_share[@]}"
+    rm -f "$T/bin/stat"
+    hash -r
+done
 
 out "a file in the share that is not the recorded copy, or that a link leads to, stays at the end of a run"
 inside sh/a.txt sh/keep.txt sh/ln/f.txt

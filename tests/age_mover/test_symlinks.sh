@@ -529,6 +529,7 @@ for next in sync rsync move; do
     link 2020-01-03 nowhere /mnt/cache/sh/stays
     planned "$yes" "$(sync sh/l sh/stays)"
     mv "/mnt/disk1/$C/sh"/* /mnt/disk1/sh/
+    shown_from cache
     rm /mnt/cache/sh/l && mk cache sh/l/own.txt && touch -d 2020-01-01 /mnt/cache/sh/l/own.txt
     again
     planned "$yes" "$(unrecorded sh/l/own.txt; kept sh/stays)"
