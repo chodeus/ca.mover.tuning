@@ -460,6 +460,7 @@ for a in changed same; do
     : >"$SYNC_RECORD"
     [ $a = same ] || printf 'newer\n' >/mnt/cache/sh/a.txt
     row 'sync unrecorded from primary' f sh/a.txt | list
+    # shellcheck disable=SC2329 # warnMinimumFreeSpace calls it
     (array_disk_space() { echo "disk1 100 2"; } && warnMinimumFreeSpace >/dev/null)
     if [ $a = same ]; then log_lacks 'Minimum free space'; else log_has 'Minimum free space'; fi
 done
