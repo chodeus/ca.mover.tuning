@@ -362,4 +362,106 @@ counter STALENOTREMOVED 1
 log_has "the 1 copies on user0 of its files are kept, 1 of them out of the share, in $OUT on their disk or pool."
 log_lacks 'delete them from the share too'
 
+# as over SMB, the delete took the folder off the array too; with No its copies stay in the place of the file's
+for action in 'sync unrecorded' move; do
+    out "a file in the place of a folder whose copies are still kept arrives ($action)" removeStaleCopies no
+    copied sh/keep.txt sh/d/x.txt
+    rm -r /mnt/cache/sh/d /mnt/disk1/sh/d
+    printf 'file\n' >/mnt/cache/sh/d
+    row "$action from primary" f sh/d | list
+    prune
+    content_is /mnt/disk1/sh/d file
+    copies_are sh sh/d sh/d/x.txt sh/keep.txt
+    counter NOTMOVEDFILES 0
+    counter MOVEDFILES 1
+    if [ "$action" = move ]; then gone /mnt/cache/sh/d; else log_has 'Warning: the synchronized copy "/mnt/disk1/sh/d" stays in the share'; fi
+done
+
+for kind in file link; do
+    out "a $kind takes the place of a folder of copies that moves emptied"
+    copied sh/keep.txt sh/d/e/x.txt
+    row 'move from primary' f sh/d/e/x.txt | list
+    SYNC_RECORD_OK=yes
+    run_moves
+    copies_are sh sh/d sh/d/e sh/keep.txt
+    rm -r /mnt/cache/sh/d /mnt/disk1/sh/d
+    if [ $kind = file ]; then printf 'file\n' >/mnt/cache/sh/d; else ln -s keep.txt /mnt/cache/sh/d; fi
+    row 'sync unrecorded from primary' f sh/d | list
+    SYNC_RECORD_OK=yes
+    run_moves
+    share_is
+    copies_are sh sh/d sh/keep.txt
+    counter NOTMOVEDFILES 0
+    log_lacks Warning
+done
+
+for how in 'rm /mnt/cache/sh/a.txt' 'mv /mnt/cache/sh/a.txt /mnt/cache/sh/b.txt'; do
+    out "a file gone during its first copy (${how%% *}) shows nothing at its name, and the next run removes the copy"
+    copied sh/keep.txt
+    mk cache sh/a.txt
+    row 'sync unrecorded from primary' f sh/a.txt | list
+    SYNC_RECORD_OK=yes
+    after_first_rsync "$how"
+    run_moves
+    share_is
+    copies_are sh sh/a.txt sh/keep.txt
+    recorded user0/sh/a.txt user0/sh/keep.txt
+    counter MOVEDFILES 0
+    log_has 'Gone from the source during its turn: "/mnt/cache/sh/a.txt"'
+    : | list
+    prune
+    share_is
+    copies_are sh sh/keep.txt
+    recorded user0/sh/keep.txt
+done
+
+# theirs: b.txt in the share is another file, which stays; same: it is as the changed file, which then arrives
+for b in theirs same; do
+    out "with another file at one name of a hardlink group, none of its copies goes back into the share ($b)"
+    mk cache sh/a.txt
+    ln /mnt/cache/sh/a.txt /mnt/cache/sh/b.txt
+    plan sh/a.txt sh/b.txt
+    run_moves
+    printf 'newer\n' >/mnt/cache/sh/a.txt
+    if [ $b = theirs ]; then printf 'theirs\n' >/mnt/disk1/sh/b.txt; else cp -p /mnt/cache/sh/b.txt /mnt/disk1/sh/b.txt; fi
+    { row 'sync from primary' f sh/a.txt; row 'sync from primary' f sh/b.txt; } | list
+    SYNC_RECORD_OK=yes
+    run_moves
+    log_lacks 'something else is already at "/mnt/user0/sh/a.txt"'
+    if [ $b = theirs ]; then
+        log_has 'something else is already at "/mnt/user0/sh/b.txt"'
+        share_is b.txt
+        content_is /mnt/disk1/sh/b.txt theirs
+        content_is "/mnt/disk1/$OUT/sh/a.txt" x
+    else
+        share_is
+        content_is "/mnt/disk1/$OUT/sh/a.txt" newer
+        content_is "/mnt/disk1/$OUT/sh/b.txt" newer
+    fi
+done
+
+out "a due hardlink group moves with a copy of its file already at one name, and the copy of the other goes"
+mk cache sh/a.txt
+ln /mnt/cache/sh/a.txt /mnt/cache/sh/b.txt
+plan sh/a.txt sh/b.txt
+run_moves
+cp -p /mnt/cache/sh/b.txt /mnt/disk1/sh/b.txt
+{ row 'move from primary' f sh/a.txt; row 'move from primary' f sh/b.txt; } | list
+SYNC_RECORD_OK=yes
+run_moves
+cache_is sh
+share_is a.txt b.txt
+gone "/mnt/disk1/$OUT/sh/a.txt"
+
+# as after a power cut, which can cost the record its last lines
+for a in changed same; do
+    out "the free-space warning counts a file whose copy out of the share is not in the record when it is sent ($a)"
+    copied sh/a.txt
+    : >"$SYNC_RECORD"
+    [ $a = same ] || printf 'newer\n' >/mnt/cache/sh/a.txt
+    row 'sync unrecorded from primary' f sh/a.txt | list
+    (array_disk_space() { echo "disk1 100 2"; } && warnMinimumFreeSpace >/dev/null)
+    if [ $a = same ]; then log_lacks 'Minimum free space'; else log_has 'Minimum free space'; fi
+done
+
 finish
