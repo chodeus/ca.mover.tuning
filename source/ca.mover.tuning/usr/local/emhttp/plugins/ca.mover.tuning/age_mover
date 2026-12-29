@@ -2738,20 +2738,20 @@ copyStores() {
     [ "$1" != user0 ] || COPY_STORES=(/mnt/disk[0-9] /mnt/disk[1-9][0-9])
 }
 
-# sets COPY_TOPS to each folder of copies there is, on any array disk or pool
+# sets COPY_TOPS to each folder of copies there is on the storages of secondary storage $1, or with none on any array disk or pool
 copyTops() {
     local store top
     COPY_TOPS=()
-    copyStores user0
-    while IFS= read -r store; do COPY_STORES+=("/mnt/$store"); done < <(poolNames)
+    copyStores "${1:-user0}"
+    [ -n "${1-}" ] || while IFS= read -r store; do COPY_STORES+=("/mnt/$store"); done < <(poolNames)
     for top in "${COPY_STORES[@]/%//$COPIES_DIR}"; do [ ! -d "$top" ] || [ -L "$top" ] || COPY_TOPS+=("$top"); done
 }
 
-# true when share $1 does not show the file of a synchronized copy out of it
+# true when share $1 does not show the file of a synchronized copy out of it on secondary storage $2, or with none on any
 copiesMissing() {
     local top rel
     local -a COPY_STORES COPY_TOPS
-    copyTops
+    copyTops "${2-}"
     for top in "${COPY_TOPS[@]}"; do
         [ -d "$top/$1" ] || continue
         while IFS= read -r -d '' rel; do
@@ -2761,47 +2761,52 @@ copiesMissing() {
     return 1
 }
 
-# sets LOST_SHARES to the shares of SHARE_POOLS whose pool is removed, not mounted, or made anew since it held the folder their
-# copies were synchronized from: its root is then the younger one. The record names the pool, or else the share's settings do
+# true when pool $1 is removed, not mounted, or made anew since time $2, with none given false: its root is then the younger one
+poolLost() {
+    local root
+    [ "$1" != user0 ] || return 1
+    if storageGone "$1" || notMounted "$1" >/dev/null; then return 0; fi
+    root=$(stat -c %.9W "/mnt/$1" 2>/dev/null)
+    nanoStamp "$root" && nanoStamp "${2-}" && ((${root/./} > ${2/./}))
+}
+
+# sets LOST_SHARES to "secondary/share" for each share of SHARE_POOLS whose pool is lost: the one each of its lines in the
+# record names, against the birth time there, or with no line the one its settings name, with no secondary
 lostShares() {
-    local pool share was root
+    local primary share pool was secondary
     local -A origin=()
     LOST_SHARES=()
-    [ "$SYNC_RECORD_OK" != yes ] || while IFS=$'\t' read -r share was; do origin[${share#*/}]=$was; done < <(recordOrigins)
-    while IFS='|' read -r pool share; do
+    [ "$SYNC_RECORD_OK" != yes ] || while IFS=$'\t' read -r share was; do
+        origin[${share#*/}]+="$was|${share%%/*}"$'\n'
+    done < <(recordOrigins)
+    while IFS='|' read -r primary share; do
         [ -n "$share" ] || continue
-        was=${origin[$share]-"$pool|"}
-        pool=${was%%|*} was=${was#*|}
-        [ "$pool" != user0 ] || continue
-        if ! storageGone "$pool" && ! notMounted "$pool" >/dev/null; then
-            root=$(stat -c %.9W "/mnt/$pool" 2>/dev/null)
-            { nanoStamp "$root" && nanoStamp "$was" && ((${root/./} > ${was/./})); } || continue
-        fi
-        LOST_SHARES+=("$share")
+        while IFS='|' read -r pool was secondary; do
+            [ -z "$pool" ] || ! poolLost "$pool" "$was" || LOST_SHARES+=("$secondary/$share")
+        done <<<"${origin[$share]:-"$primary||"}"
     done <<<"$SHARE_POOLS"
 }
 
-# sets LOST_SHARES to every share with copies, for a run that does not start for want of pools
+# sets LOST_SHARES to every share with copies, with no secondary, for a run that does not start for want of pools
 sharesWithCopies() {
     local top share
     local -a COPY_STORES COPY_TOPS
-    local -A seen=()
     LOST_SHARES=()
     copyTops
     for top in "${COPY_TOPS[@]}"; do
-        for share in "$top"/*/; do
-            share=$(basename "$share")
-            [ -n "${seen[$share]-}" ] || LOST_SHARES+=("$share")
-            seen[$share]=1
-        done
+        for share in "$top"/*/; do LOST_SHARES+=("/$(basename "$share")"); done
     done
 }
 
-# one warning that names the shares of LOST_SHARES with synchronized files missing
+# one warning that names, once each, the shares of LOST_SHARES with synchronized files missing
 missingNotice() {
-    local share shares=""
+    local at share shares=""
+    local -A seen=()
     mountpoint -q /mnt/user || return 0
-    for share in "${LOST_SHARES[@]}"; do ! copiesMissing "$share" || shares+=", $share"; done
+    for at in "${LOST_SHARES[@]}"; do
+        share=${at#*/}
+        if [ -z "${seen[$share]-}" ] && copiesMissing "$share" "${at%%/*}"; then seen[$share]=1 shares+=", $share"; fi
+    done
     [ -n "$shares" ] || return 0
     shares=${shares#, }
     mvlogger "Warning: synchronized files are missing from $shares. If their pool is only not mounted, mount it. If it is lost, Restore in the Mover Tuning settings, or age_mover restorecopies, puts them back from their copies."

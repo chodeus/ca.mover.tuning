@@ -495,6 +495,29 @@ sed -i 's/^shareUseCache=.*/shareUseCache="no"/' /boot/config/shares/sh.cfg
 started
 missing sh
 
+# the record then holds a line for each: the share's files were synchronized from cache to the array, and from other to other2
+for how in "misses files of the first" "misses only a file deleted on the second"; do
+    # shellcheck disable=SC2086
+    synced "the share changed both its storages, then its first pool is lost: a share that $how" $KEEP removeStaleCopies no
+    : >/boot/config/pools/other.cfg
+    : >/boot/config/pools/other2.cfg
+    mkdir -p /mnt/other2/sh
+    mk other sh/c.txt sh/d.txt
+    printf '%s\n' 'shareUseCache="yes"' 'shareCachePool="other"' 'shareCachePool2="other2"' >/boot/config/shares/sh.cfg
+    started
+    check "both have a line" "other|other2/sh cache|user0/sh" \
+        "$(sed -nE 's#^([^|]*)\|[^|]*\|[^|]*\|([^/]*/[^/]*)$#\1|\2#p' "$SYNC_RECORD" | sort -t'|' -k2 | paste -sd' ')"
+    check "the copies on the second" "c.txt d.txt" "$(tree "other2/$OUT/sh" | paste -sd' ')"
+    pool_lost
+    rm /boot/config/pools/cache.cfg /mnt/other/sh/c.txt
+    mk disk1 sh/d.txt
+    if [ "$how" = "misses files of the first" ]; then started && missing sh; else
+        mk disk1 sh/a.txt sh/b.txt
+        started
+        missing none
+    fi
+done
+
 for how in "both files" "both files and their folder"; do
     # shellcheck disable=SC2086
     synced "$how are deleted on a pool that is there: they are not called missing" $KEEP
