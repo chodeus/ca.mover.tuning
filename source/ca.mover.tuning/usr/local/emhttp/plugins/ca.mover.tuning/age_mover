@@ -2663,12 +2663,14 @@ saveRecord() {
 }
 
 # 0 while $1's size and date are still those of $2, the copy a sync recorded, its birth time, when known, is not after
-# that sync, and no link below storage $3 leads to it; 2, with stat's error in the caller's said, when stat cannot read it
+# that sync, and no link below storage $3 leads to it; else why not in the caller's said, and 2 when stat cannot read it
 syncRecordCopyIs() {
+    local now
+    said="it changed since its sync or was put there after it, or a link leads to it"
     ! linkAbove "$3" "${1#"$3/"}" || return 1
     # not its ctime: removing another name of a hardlinked copy, chmod or a hash tool's xattr changes it
-    said=$(LC_ALL=C stat -c '%s|%.9Y' -- "$1" 2>&1) || return 2
-    [ "$said" = "${2%|*}" ] || return 1
+    now=$(LC_ALL=C stat -c '%s|%.9Y' -- "$1" 2>&1) || { said=$now; return 2; }
+    [ "$now" = "${2%|*}" ] || return 1
     # a file Unraid's move put back where the copy was lost has the copy's size and date
     ! syncRecordBornAfter "$1" "${2##*|}" "$3"
 }
@@ -2787,14 +2789,7 @@ copiesStayed() {
 copyLeaves() {
     local disk=$COPY_ON store=$COPY_ON/$share why="the share is a file system of its own there"
     if [ "${leaves[$store]-}" != no ]; then
-        syncRecordCopyIs "$disk/$rel" "${entry%%$'\t'*}" "$disk"
-        case $? in
-        1)
-            said="it changed since its sync or was put there after it, or a link leads to it"
-            return 1
-            ;;
-        2) return 1 ;;
-        esac
+        syncRecordCopyIs "$disk/$rel" "${entry%%$'\t'*}" "$disk" || return 1
         # a share that is a file system of its own there keeps them all: a real run's one try has copyOut say so
         if [ -z "${leaves[$store]-}" ]; then
             leaves[$store]=no
@@ -3188,7 +3183,7 @@ syncRecordPrune() {
             fi
             named=$((named + 1))
             if [ "$rc" = 1 ]; then
-                mvlogger "Kept $(qp "$target"), though its file is gone from $(qp "$from"): it changed since its sync or was put there after it, or a link leads to it"
+                mvlogger "Kept $(qp "$target"), though its file is gone from $(qp "$from"): $said"
             else
                 mvlogger "$([ "$TESTMODE" = yes ] && echo "TEST MODE: Would leave" || echo Left) $(qp "$target") in the share as its file from now on: the share shows this copy since the file is gone from $(qp "$from"). If you deleted or renamed that file, delete this one too"
             fi
