@@ -235,6 +235,7 @@ for who in run plugin; do
     row 'sync from primary' f sh/a.txt | list
     SYNC_RECORD_OK=yes
     # the trap openRun sets before the moves
+    # shellcheck disable=SC2329 # processTheMoves calls it
     force_turbo() { trap runExit EXIT; }
     if [ "$who" = plugin ]; then after_first_rsync "trap '' TERM; $(stop_hook plugin)"; else after_first_rsync "$(stop_hook run)"; fi
     run_moves 'processTheMoves did not return'
