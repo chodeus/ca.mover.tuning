@@ -145,6 +145,7 @@ content_is /mnt/disk1/sh/a.txt sh/a.txt
 lost "a stop in the middle of such a copy leaves no part of it, and its copy where it was"
 apart
 out_of disk1 sh/a.txt
+# shellcheck disable=SC2016 # the stand-in expands its own
 standin cp 'kill -TERM "$(cat /var/run/mover.pid)"; echo part >"${*: -1}"; sleep 1'
 restore 143
 disk disk1 "$OUT/sh" "$OUT/sh/a.txt" sh
@@ -180,6 +181,7 @@ sent 'warning|TEST MODE: 1 synchronized files would be put back into their share
 
 lost "a folder of copies that cannot be read: what could be read goes back, and the rest is told"
 out_of disk1 sh/a.txt
+# shellcheck disable=SC2016
 standin find 'case "$*" in *'"$OUT"'*) echo "find: /mnt/disk2: Input/output error" >&2; "$(PATH=${PATH#*:} command -v find)" "$@"; exit 1 ;; esac'
 restore 1
 rm "$T/bin/find" && hash -r
