@@ -2782,8 +2782,8 @@ copiesStayed() {
     COPIES_STAY=()
 }
 
-# takes the copies the shares still hold out of them, as an older version or a run that was killed left them, until a soft
-# stop: those of record lines $@ ("secondary/share<tab>fields<tab>path") that are still the sync's
+# takes the copies an older version or a killed run left in the shares out of them, until a soft stop: those of record lines
+# $@ ("secondary/share<tab>fields<tab>path") that are still the sync's
 copiesLeave() {
     local DESTINATION FILETYPE=f entry at share rel store said
     # each folder a copy leaves keeps its date: folderDatesBefore's own notes, as the run's are put back by now
@@ -2797,7 +2797,7 @@ copiesLeave() {
         store=$COPY_ON/$share
         [ "${leaves[$store]-}" != no ] || continue
         syncRecordCopyIs "$COPY_ON/$rel" "${entry%%$'\t'*}" "$COPY_ON" || continue
-        # a share that is a file system of its own there keeps them all: one try has copyOut say so
+        # a share that is a file system of its own there keeps them all: a real run's one try has copyOut say so
         if [ -z "${leaves[$store]-}" ]; then
             leaves[$store]=no
             [ "$(stat -c %d -- "$COPY_ON" 2>/dev/null)" != "$(stat -c %d -- "$store" 2>/dev/null)" ] || leaves[$store]=yes
