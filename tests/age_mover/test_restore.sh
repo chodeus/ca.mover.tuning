@@ -433,20 +433,72 @@ missing() {
     fi
 }
 
-for how in "removed from the server" "not mounted" "new and empty"; do
+# synced <case> [key value]...: share sh, its two files synchronized from the pool by a real run, their copies out of the share
+synced() {
+    lost "$@"
+    : >/boot/config/pools/cache.cfg
+    mk cache sh/a.txt sh/b.txt
+    rm /mnt/user && shown_from cache
+    started
+    check "both copies are out of the share" "a.txt b.txt" "$(tree "disk1/$OUT/sh" | paste -sd' ')"
+}
+# pool_lost: the pool's files are gone, and the shares show what disk1 holds
+pool_lost() { rm -rf /mnt/cache /mnt/user && shown_from disk1; }
+
+for how in "removed from the server" "not mounted" "made anew and empty"; do
     # shellcheck disable=SC2086
-    lost "a run with the pool $how names the share whose synchronized files are missing" $KEEP
-    out_of disk1 sh/a.txt sh/b.txt
-    [ "$how" = "removed from the server" ] || : >/boot/config/pools/cache.cfg
+    synced "a run with the pool $how names the share whose synchronized files are missing" $KEEP
+    missing none
+    pool_lost
     case $how in
+    "removed from the server") rm /boot/config/pools/cache.cfg ;;
     "not mounted") unmounted /mnt/cache ;;
-    "new and empty") mkdir /mnt/cache ;;
+    *) mkdir /mnt/cache ;;
     esac
     started
     missing sh
     check "the copies stay" "a.txt b.txt" "$(tree "disk1/$OUT/sh" | paste -sd' ')"
     CASE="$CASE; once they are restored, it says nothing of it"
     restore
+    started
+    missing none
+done
+
+lost "the record is lost with the pool: the share's settings name it"
+out_of disk1 sh/a.txt
+rm "$SYNC_RECORD"
+started
+missing sh
+
+# shellcheck disable=SC2086
+synced "the pool is made anew, and Synchronize is off since: the share is named" $KEEP
+pool_lost
+mkdir -p /mnt/cache/sh
+sed -i 's/^synchronizeCache=.*/synchronizeCache="no"/' "$CFG"
+started
+missing sh
+
+# shellcheck disable=SC2086
+synced "the pool is made anew, and the share has a folder on another pool too: the share is named" $KEEP rebalanceShares yes
+pool_lost
+mkdir -p /mnt/cache /mnt/fast/sh
+: >/boot/config/pools/fast.cfg
+started
+log_has 'Unattended storage: fast'
+missing sh
+
+# shellcheck disable=SC2086
+synced "the pool is lost, and the share is on the array alone since: the share is named" $KEEP
+pool_lost
+rm /boot/config/pools/cache.cfg
+sed -i 's/^shareUseCache=.*/shareUseCache="no"/' /boot/config/shares/sh.cfg
+started
+missing sh
+
+for how in "both files" "both files and their folder"; do
+    # shellcheck disable=SC2086
+    synced "$how are deleted on a pool that is there: they are not called missing" $KEEP
+    if [ "$how" = "both files" ]; then rm /mnt/cache/sh/{a,b}.txt; else rm -r /mnt/cache/sh; fi
     started
     missing none
 done
@@ -488,18 +540,6 @@ out_of disk1 sh/a.txt
 unmounted /mnt/user
 started
 missing none
-
-# shellcheck disable=SC2086
-lost "a run that finds the share's folder on its pool with none of its synchronized files names the share" $KEEP
-: >/boot/config/pools/cache.cfg
-mk cache sh/a.txt sh/b.txt
-rm /mnt/user && shown_from cache
-started
-check "both copies are out of the share" "a.txt b.txt" "$(tree "disk1/$OUT/sh" | paste -sd' ')"
-rm /mnt/cache/sh/{a,b}.txt
-started
-log_has '[sh] none of the files recorded as synchronized is left'
-missing sh
 
 NAME="a file deleted on a pool that is there is not called missing"
 # shellcheck disable=SC2086

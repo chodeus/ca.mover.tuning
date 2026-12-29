@@ -227,6 +227,7 @@ Sync files that are smaller than this size In MiB=Synchroniser les fichiers plus
 Synchronize Primary files to Secondary=Synchroniser les fichiers du primaire vers le secondaire
 Test Mode - no files will be movedsynced by Mover Tuning the original Mover can still run, see help=Mode test — aucun fichier ne sera déplacé/synchronisé par Mover Tuning (le mover original peut quand même s’exécuter, voir l’aide).
 Test Mode dry run=Mode test (simulation)
+Test Mode is on nothing goes back, and the mover log says what would=Le mode test est activé : rien n’est remis en place, et le journal du mover indique ce qui le serait.
 Thank you for using this plugin=Merci d’utiliser ce plugin.
 The notification and the mover log, if they are on, say what was put back=La notification et le journal du mover, s’ils sont activés, indiquent ce qui a été remis en place.
 The saved freeing threshold is %1, above the moving threshold of %2 The mover starts at %2 and stops at %1, so nothing is moved while the pool sits between them This page now shows %3, and saving will store that=Le seuil de libération enregistré est %1, au-dessus du seuil de déplacement %2. Le mover démarre à %2 et s’arrête à %1, donc rien n’est déplacé tant que le pool reste entre ces valeurs. Cette page affiche maintenant %3, et l’enregistrement conservera cette valeur.

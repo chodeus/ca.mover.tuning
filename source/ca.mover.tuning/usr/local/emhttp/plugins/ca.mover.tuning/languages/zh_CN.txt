@@ -226,6 +226,7 @@ Sync files that are smaller than this size In MiB=同步小于此大小的文件
 Synchronize Primary files to Secondary=主存储文件同步到次存储
 Test Mode - no files will be movedsynced by Mover Tuning the original Mover can still run, see help=测试模式 - Mover Tuning 不会移动/同步任何文件（原始 Mover 仍可能运行，请参阅帮助）。
 Test Mode dry run=测试模式（演练）
+Test Mode is on nothing goes back, and the mover log says what would=测试模式已开启：不会放回任何文件，mover 日志会说明将放回哪些文件。
 Thank you for using this plugin=感谢使用本插件。
 The notification and the mover log, if they are on, say what was put back=通知和 mover 日志（如已开启）会说明放回了哪些文件。
 The saved freeing threshold is %1, above the moving threshold of %2 The mover starts at %2 and stops at %1, so nothing is moved while the pool sits between them This page now shows %3, and saving will store that=已保存的释放阈值为 %1，高于移动阈值 %2。Mover 在 %2 时开始、在 %1 时停止，因此存储池使用率介于两者之间时不会移动任何文件。此页面现在显示 %3，保存后将使用该值。

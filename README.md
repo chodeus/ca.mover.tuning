@@ -143,7 +143,7 @@ Copies made before Mover Tuning kept a sync record are in no record, so they sta
 
 ### Restore
 
-When a pool is lost, the shares no longer show the files that were only on it. A run that finds a share without its pool, without its folder there, or with none of its synchronized files left, says so in its log and its notice while any of them is missing.
+When a pool is lost, the shares no longer show the files that were only on it. While a share misses such a file, and the pool it was on is removed, not mounted or made anew, each run names the share in its log and its notice.
 
 **Restore synchronized files** (Settings → Scheduler → Mover Tuning), or `age_mover restorecopies`, puts them back: each copy in `.mover_tuning_copies` whose file its share does not show goes back into the share, on the disk or pool it is on. The notice at the end says how many did.
 

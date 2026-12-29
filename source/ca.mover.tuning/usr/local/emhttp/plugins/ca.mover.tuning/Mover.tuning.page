@@ -307,7 +307,8 @@ function resetDefaults() {
 function restoreCopies() {
   swal({
     title:"_(Put missing files back?)_",
-    text:"_(Each synchronized file that its share no longer shows goes back into the share from its copy, also one you deleted whose copy is still there. If a pool is only not mounted, mount it instead.)_",
+    text:"_(Each synchronized file that its share no longer shows goes back into the share from its copy, also one you deleted whose copy is still there. If a pool is only not mounted, mount it instead.)_"
+      <?php if ($cfg['testmode'] === 'yes'): ?>+" _(Test Mode is on: nothing goes back, and the mover log says what would.)_"<?php endif; ?>,
     type:'warning',
     showCancelButton:true,
     closeOnConfirm:false,

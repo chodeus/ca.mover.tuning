@@ -229,6 +229,7 @@ Sync files that are smaller than this size In MiB=Sync files that are smaller th
 Synchronize Primary files to Secondary=
 Test Mode - no files will be movedsynced by Mover Tuning the original Mover can still run, see help=Test Mode - no files will be moved/synced by Mover Tuning (the original Mover can still run, see help).
 Test Mode dry run=Test Mode (dry run)
+Test Mode is on nothing goes back, and the mover log says what would=Test Mode is on: nothing goes back, and the mover log says what would.
 Thank you for using this plugin=Thank you for using this plugin.
 The notification and the mover log, if they are on, say what was put back=The notification and the mover log, if they are on, say what was put back.
 The saved freeing threshold is %1, above the moving threshold of %2 The mover starts at %2 and stops at %1, so nothing is moved while the pool sits between them This page now shows %3, and saving will store that=The saved freeing threshold is %1, above the moving threshold of %2. The mover starts at %2 and stops at %1, so nothing is moved while the pool sits between them. This page now shows %3, and saving will store that.

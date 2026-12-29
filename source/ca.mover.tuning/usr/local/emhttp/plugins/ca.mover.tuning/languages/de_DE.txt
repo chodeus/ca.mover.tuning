@@ -227,6 +227,7 @@ Sync files that are smaller than this size In MiB=Dateien synchronisieren, die k
 Synchronize Primary files to Secondary=Dateien des Primärspeichers mit dem Sekundärspeicher synchronisieren
 Test Mode - no files will be movedsynced by Mover Tuning the original Mover can still run, see help=Testmodus – Mover‑Tuning verschiebt/synchronisiert keine Dateien (der originale Mover kann trotzdem laufen, siehe Hilfe).
 Test Mode dry run=Testmodus (Trockenlauf)
+Test Mode is on nothing goes back, and the mover log says what would=Der Testmodus ist an: nichts wird zurückgelegt, und das Mover‑Protokoll nennt, was zurückkäme.
 Thank you for using this plugin=Danke, dass du dieses Plugin verwendest.
 The notification and the mover log, if they are on, say what was put back=Die Benachrichtigung und das Mover‑Protokoll, sofern sie eingeschaltet sind, nennen, was zurückgelegt wurde.
 The saved freeing threshold is %1, above the moving threshold of %2 The mover starts at %2 and stops at %1, so nothing is moved while the pool sits between them This page now shows %3, and saving will store that=Die gespeicherte Freigabegrenze beträgt %1 und liegt über der Verschiebegrenze %2. Die Datenverschiebung startet bei %2 und stoppt bei %1, daher wird nichts verschoben, solange der Pool zwischen diesen Werten liegt. Diese Seite zeigt nun %3 an, und das Speichern übernimmt diesen Wert.
