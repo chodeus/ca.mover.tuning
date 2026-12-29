@@ -481,10 +481,10 @@ missing sh
 # shellcheck disable=SC2086
 synced "the pool is made anew, and the share has a folder on another pool too: the share is named" $KEEP rebalanceShares yes
 pool_lost
-mkdir -p /mnt/cache /mnt/fast/sh
-: >/boot/config/pools/fast.cfg
+mkdir -p /mnt/cache /mnt/other/sh
+: >/boot/config/pools/other.cfg
 started
-log_has 'Unattended storage: fast'
+log_has 'Unattended storage: other'
 missing sh
 
 # shellcheck disable=SC2086
