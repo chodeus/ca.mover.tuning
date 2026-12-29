@@ -256,4 +256,15 @@ content_is /mnt/cache/sh/b.txt sh/b.txt
 log_has '1 files were not synchronized: something else is already in their place'
 check "the other is out of it" "a.txt" "$(tree "disk1/$OUT/sh" | paste -sd' ')"
 
+lost "the pool was only not mounted, and its files are due to move: the edited one stays, and so does the pool's" synchronizeCache yes movingThreshold 0 freeingThreshold 0
+out_of disk1 sh/a.txt sh/b.txt
+restore
+mkdir -p /mnt/cache/sh && cp -p /mnt/disk1/sh/{a,b}.txt /mnt/cache/sh
+echo edited >/mnt/disk1/sh/b.txt
+run_again
+content_is /mnt/disk1/sh/b.txt edited
+content_is /mnt/cache/sh/b.txt sh/b.txt
+content_is /mnt/disk1/sh/a.txt sh/a.txt
+check "the other one moved" "b.txt" "$(tree cache/sh | paste -sd' ')"
+
 finish
