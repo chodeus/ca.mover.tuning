@@ -48,6 +48,7 @@ Shares not moved, their settings unreadable, empty or invalid %s=Freigaben nicht
 Some copies could not be read=Einige Kopien konnten nicht gelesen werden
 Stopped before its end restore again for the rest=Vor dem Ende gestoppt: für den Rest erneut wiederherstellen
 Sync record %s not removed delete it and %s before the next run=Synchronisationsaufzeichnung %s nicht entfernt: sie und %s vor dem nächsten Lauf löschen
+Sync record cannot be read or updated if the old pool comes back, a file you edit after this restore can be replaced=Synchronisationsaufzeichnung kann nicht gelesen oder aktualisiert werden: Kommt der alte Pool zurück, kann eine nach dieser Wiederherstellung bearbeitete Datei ersetzt werden
 Sync record cannot be read or updated set Resynchronize all Primary files to Secondary to Run once=Synchronisationsaufzeichnung kann nicht gelesen oder aktualisiert werden: „Alle Dateien des Primärspeichers mit dem Sekundärspeicher neu synchronisieren“ auf „Einmal ausführen“ setzen
 Sync records copy on the flash drive not removed after a restart, set Resynchronize all Primary files to Secondary to Run once=Kopie der Synchronisationsaufzeichnung auf dem Flash‑Laufwerk nicht entfernt: nach einem Neustart „Alle Dateien des Primärspeichers mit dem Sekundärspeicher neu synchronisieren“ auf „Einmal ausführen“ setzen
 TEST MODE %s copies of files gone from Primary would be removed=TESTMODUS: %s Kopien von Dateien, die auf dem Primärspeicher fehlen, würden entfernt

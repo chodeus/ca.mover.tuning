@@ -6316,7 +6316,14 @@ restoreCopies() {
             mvlogger "$([ "$TESTMODE" = yes ] && echo 'TEST MODE: Would put' || echo Put) back $(qp "$COPY_ON/$rel")"
     done
     folderDatesRestore
-    [ "$MOVEDFILES" = 0 ] || [ "$SYNC_RECORD_OK" != yes ] || { syncRecordMerge && syncRecordSave now; }
+    if [ "$TESTMODE" != yes ] && [ "$MOVEDFILES" -gt 0 ]; then
+        if [ "$SYNC_RECORD_OK" = yes ] && syncRecordMerge; then
+            syncRecordSave now
+        else
+            mvlogger "Warning: cannot read or update the sync record $(qp "$SYNC_RECORD"): if the old pool comes back, a run can replace a file you edit after this restore"
+            noticeLine "Sync record cannot be read or updated: if the old pool comes back, a file you edit after this restore can be replaced" "warning"
+        fi
+    fi
     stuck=$BACKFAILED
     copiesStayed
     mvlogger "$MOVEDFILES synchronized files $([ "$TESTMODE" = yes ] && echo 'would be ')put back into their shares, $stuck could not be. A file its share shows keeps its copy where it is."

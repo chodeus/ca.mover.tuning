@@ -50,6 +50,7 @@ Shares not moved, their settings unreadable, empty or invalid %s=Shares not move
 Some copies could not be read=Some copies could not be read
 Stopped before its end restore again for the rest=Stopped before its end: restore again for the rest
 Sync record %s not removed delete it and %s before the next run=Sync record %s not removed: delete it and %s before the next run
+Sync record cannot be read or updated if the old pool comes back, a file you edit after this restore can be replaced=Sync record cannot be read or updated: if the old pool comes back, a file you edit after this restore can be replaced
 Sync record cannot be read or updated set Resynchronize all Primary files to Secondary to Run once=Sync record cannot be read or updated: set Resynchronize all Primary files to Secondary to Run once
 Sync records copy on the flash drive not removed after a restart, set Resynchronize all Primary files to Secondary to Run once=Sync record's copy on the flash drive not removed: after a restart, set Resynchronize all Primary files to Secondary to Run once
 TEST MODE %s copies of files gone from Primary would be removed=TEST MODE: %s copies of files gone from Primary would be removed

@@ -210,6 +210,14 @@ rm "$T/bin/mktemp" && hash -r
 log_has 'mktemp: No space left on device'
 sent "$(notice_text warning '0 synchronized files put back into their shares. 1 problem: Some copies could not be read.' '• Some copies could not be read' '' "$DETAILS")"
 
+lost "the sync record cannot be read: the files go back, and the notice says what is not kept"
+out_of disk1 sh/a.txt
+rm "$SYNC_RECORD" && mkdir "$SYNC_RECORD"
+restore
+disk disk1 sh sh/a.txt
+sent "$(notice_text warning '1 synchronized files put back into their shares. 1 problem: Sync record cannot be read or updated: if the old pool comes back, a file you edit after this restore can be replaced.' \
+    '• Sync record cannot be read or updated: if the old pool comes back, a file you edit after this restore can be replaced' '' "$DETAILS")"
+
 lost "the array is stopped"
 out_of disk1 sh/a.txt
 unmounted /mnt/user

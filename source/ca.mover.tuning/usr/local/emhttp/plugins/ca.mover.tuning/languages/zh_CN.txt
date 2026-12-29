@@ -47,6 +47,7 @@ Shares not moved, their settings unreadable, empty or invalid %s=共享未移动
 Some copies could not be read=部分副本无法读取
 Stopped before its end restore again for the rest=在结束前停止：请再次恢复其余文件
 Sync record %s not removed delete it and %s before the next run=同步记录 %s 未删除：请在下次运行前删除它和 %s
+Sync record cannot be read or updated if the old pool comes back, a file you edit after this restore can be replaced=同步记录无法读取或更新：如果旧存储池恢复，您在此次恢复之后编辑的文件可能会被替换
 Sync record cannot be read or updated set Resynchronize all Primary files to Secondary to Run once=同步记录无法读取或更新：请将“重新同步所有主存储文件到次存储”设为“运行一次”
 Sync records copy on the flash drive not removed after a restart, set Resynchronize all Primary files to Secondary to Run once=U 盘上的同步记录副本未删除：重启后请将“重新同步所有主存储文件到次存储”设为“运行一次”
 TEST MODE %s copies of files gone from Primary would be removed=测试模式：将删除 %s 个已不在主存储上的文件的副本
