@@ -286,6 +286,81 @@ for why in link dataset; do
     counter MOVEDFILES 2
 done
 
+# inside <share/path>...: a kept file and its recorded copy in the share, as a version without the folder left them
+inside() { local p; for p; do mk cache "$p" && copy_of "$p" && line_of "$p" >>"$SYNC_RECORD"; done; }
+
+out "the copies an older version left in the share go out of it at the end of a run with nothing to move, the folder's date kept"
+inside sh/d/a.txt sh/d/b.txt sh/c.txt
+touch -d @1500000000 /mnt/user0/sh/d
+was=$(grep -v '[|][|]' "$SYNC_RECORD")
+: | list
+prune
+share_is d
+copies_are sh sh/c.txt sh/d sh/d/a.txt sh/d/b.txt
+cache_is sh sh/c.txt sh/d sh/d/a.txt sh/d/b.txt
+check "the record's lines stay" "$was" "$(grep -v '[|][|]' "$SYNC_RECORD")"
+check "the folder on the array keeps its date" 1500000000 "$(stat -c %Y /mnt/user0/sh/d)"
+log_count 1 "[sh] taking the synchronized copies that user0 still holds in the share out of it, to $OUT on their disk or pool"
+rm /mnt/cache/sh/c.txt
+share_is d
+prune
+copies_are sh sh/d sh/d/a.txt sh/d/b.txt
+log_lacks 'taking the synchronized copies'
+
+out "a file in the share that is not the recorded copy, or that a link leads to, stays at the end of a run"
+inside sh/a.txt sh/keep.txt sh/ln/f.txt
+printf 'theirs\n' >/mnt/user0/sh/a.txt
+mv /mnt/user0/sh/ln /mnt/user0/sh/real && ln -s real /mnt/user0/sh/ln
+: | list
+prune
+share_is a.txt ln real real/f.txt
+content_is /mnt/user0/sh/a.txt theirs
+copies_are sh sh/keep.txt
+
+out "a soft stop leaves the copies still in the share for a later run"
+inside sh/a.txt sh/b.txt
+standin mv ": >'$SOFTSTOPFILE'"
+: | list
+prune
+rm -f "$T/bin/mv" "$SOFTSTOPFILE"
+hash -r
+share_is b.txt
+copies_are sh sh/a.txt
+prune
+share_is
+copies_are sh sh/a.txt sh/b.txt
+
+out "Test Mode counts the copies it would take out of the share, and leaves them" testmode yes
+inside sh/a.txt sh/b.txt
+: | list
+prune
+share_is a.txt b.txt
+log_has "TEST MODE: [sh] would take 2 synchronized copies out of the share, to $OUT on their disk or pool"
+
+out "the files of a folder that took a synchronized file's name have their copies out of the share once that file's is gone"
+copied sh/keep.txt sh/a
+rm /mnt/cache/sh/a
+mk cache sh/a/in.txt
+row 'sync unrecorded from primary' f sh/a/in.txt | list
+prune
+share_is a
+copies_are sh sh/a sh/a/in.txt sh/keep.txt
+recorded user0/sh/a/in.txt user0/sh/keep.txt
+counter STALEREMOVED 1
+log_lacks 'stays in the share'
+
+out "a file deleted while its share's first sync runs does not come back, and one changed meanwhile keeps its copy's line"
+mk cache sh/a.txt sh/b.txt sh/c.txt
+plan sh/a.txt sh/b.txt sh/c.txt
+PRUNE_SHARES='cache|user0|sh'
+standin rsync "case \"\$*\" in *c.txt*) rm /mnt/cache/sh/a.txt; echo newer >/mnt/cache/sh/b.txt ;; esac"
+run_moves
+share_is
+copies_are sh sh/b.txt sh/c.txt
+recorded user0/sh/b.txt user0/sh/c.txt
+origin "cache|$(stat -c %.9W /mnt/cache/sh)"
+counter STALEREMOVED 1
+
 out "$OUT is closed to others again after Unraid's New Permissions opened it"
 copied sh/a.txt
 chmod 777 "/mnt/disk1/$OUT"
