@@ -4113,7 +4113,6 @@ restoredReplaced() {
     for rel; do
         key=$RESTORED_KEY${DESTINATION#/mnt/}/$rel
         [ -n "${RECORD_LINES[$key]-}" ] || continue
-        ! unraidMoveLeaves "$rel" || continue
         [ "$TESTMODE" = yes ] || REPLACED[$rel]=${RECORD_LINES[$key]}
         RECORD_LINES[$key]=""
         [ "$TESTMODE" = yes ] || [ "$SYNC_RECORD_OK" != yes ] || syncRecordChange "-$key"

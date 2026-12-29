@@ -314,13 +314,16 @@ sed -i 's/^testmode=.*/testmode="yes"/;t;$a testmode="yes"' /boot/config/plugins
 run_again
 edited_stays synchronized later
 
-for on in yes no; do
-    NAME="the files are due to move, Synchronize $on: the edited one stays, and so does the pool's"
-    back synchronizeCache "$on" movingThreshold 0 freeingThreshold 0
+for on in "yes rsync" "no rsync" "yes move" "no move"; do
+    NAME="the files are due to move, Synchronize ${on% *}, tool ${on#* }: the edited one stays, and so does the pool's"
+    back synchronizeCache "${on% *}" movefilesTool "${on#* }" movingThreshold 0 freeingThreshold 0
     run_again
     edited_stays moved
     content_is /mnt/disk1/sh/a.txt sh/a.txt
-    check "the others moved" "b.txt" "$(tree cache/sh | paste -sd' ')"
+    left=b.txt
+    # Unraid's move skips a file already at its place; a share that synchronizes has rsync take the row
+    [ "$on" != "no move" ] || left="a.txt b.txt c.txt"
+    check "still on the pool" "$left" "$(tree cache/sh | paste -sd' ')"
 done
 
 NAME="the share's Primary is another pool now, and the old one is back: its misplaced file does not replace the edited one"
@@ -331,15 +334,15 @@ printf '%s\n' 'shareUseCache="yes"' 'shareCachePool="other"' >/boot/config/share
 run_again
 edited_stays moved
 
-for due in "95 yes" "0 no"; do
-    NAME="a file not edited since, whose pool file is now an older one, at a threshold of ${due% *}%: the pool's takes its place"
-    back synchronizeCache yes movingThreshold "${due% *}" freeingThreshold "${due% *}"
+for due in "95 rsync" "0 rsync" "0 move"; do
+    NAME="a file not edited since, whose pool file is now an older one, at a threshold of ${due% *}%, tool ${due#* }: the pool's takes its place"
+    back synchronizeCache yes movefilesTool "${due#* }" movingThreshold "${due% *}" freeingThreshold "${due% *}"
     echo older >/mnt/cache/sh/a.txt && touch -d "$OLD" /mnt/cache/sh/a.txt
     # synchronized since that date, so that the file's own date does not have it copied
     sed -i 's/^lastCacheSync=.*/lastCacheSync="1700000000"/;t;$a lastCacheSync="1700000000"' /boot/config/plugins/ca.mover.tuning/ca.mover.tuning.cfg
     run_again
     at=/mnt/disk1/sh
-    [ "${due#* }" = no ] || at=/mnt/disk1/$OUT/sh
+    [ "${due% *}" = 0 ] || at=/mnt/disk1/$OUT/sh
     content_is "$at/a.txt" older
 done
 
