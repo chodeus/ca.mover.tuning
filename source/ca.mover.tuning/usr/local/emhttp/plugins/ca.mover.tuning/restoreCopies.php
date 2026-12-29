@@ -14,4 +14,6 @@ if (mt_move_running() === true) {
 // detached, as mover.php's runMover: it can outlive the request. Its notice and its log say how it ended
 putenv("MOVER_RUN_METHOD=web button");
 exec("/usr/local/emhttp/plugins/ca.mover.tuning/age_mover restorecopies >/dev/null 2>&1 &");
+// the page asks for this word: Unraid can answer a POST it refuses, as with an old CSRF token, with an empty 200
+echo 'started';
 ?>

@@ -317,9 +317,14 @@ function restoreCopies() {
     cancelButtonText:"_(Cancel)_"
   },function(confirmed){
     if (!confirmed) return;
+    const failed = why => swal("_(Restore did not start)_", why, 'error');
+    const again = "_(Reload the page and try again.)_";
     $.post("/plugins/ca.mover.tuning/restoreCopies.php")
-      .done(function(){swal("_(Restore started)_","_(The notification and the mover log, if they are on, say what was put back.)_",'info');})
-      .fail(function(xhr){swal("_(Restore did not start)_",xhr.status === 409 ? "_(A move is running. Try again when it has ended.)_" : "_(Reload the page and try again.)_",'error');});
+      .done(reply => {
+        if (reply !== 'started') return failed(again);
+        swal("_(Restore started)_","_(The mover log, if it is on, says what was put back, and so does a notification, if the Notify setting sends one.)_",'info');
+      })
+      .fail(xhr => failed(xhr.status === 409 ? "_(A move is running. Try again when it has ended.)_" : again));
   });
 }
 

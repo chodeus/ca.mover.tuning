@@ -526,6 +526,18 @@ printf '%s\n' 'shareCacheEnabled="no"' >/boot/config/share.cfg
 started 4
 missing sh
 
+lost "a share with copies on two disks is named once"
+out_of disk1 sh/a.txt
+out_of disk2 sh/b.txt
+printf '%s\n' 'shareCacheEnabled="no"' >/boot/config/share.cfg
+started 4
+missing sh
+
+lost "the part of a copy that a killed run left is not a missing file"
+mkdir -p "/mnt/disk1/$OUT/sh" && echo part >"/mnt/disk1/$OUT/sh/.ca.mover.tuning.copies"
+started
+missing none
+
 lost "a server without an array and with one of its two pools gone does not start a run, and names the share"
 : >/boot/config/pools/other.cfg
 out_of other sh/a.txt
@@ -555,7 +567,7 @@ PHP=${MT_PHP:-$(command -v php)}
 INSTALLED=/usr/local/emhttp/plugins/ca.mover.tuning
 trap 'rm -rf "$INSTALLED"' EXIT
 rm -rf "$INSTALLED" && mkdir -p "${INSTALLED%/*}" && ln -s "$(cd "$PLUGIN" && pwd)" "$INSTALLED" || exit 2
-# pressed <request method> <status>: the endpoint answers with that status and no text; then the run it started, if any, ends
+# pressed <request method> <answer>: its text, then its status; then the run it started, if any, ends
 pressed() {
     # shellcheck disable=SC2016 # php expands its own variables
     check "a $1 is answered with $2" "$2" "$(METHOD=$1 FILE=$INSTALLED/restoreCopies.php "$PHP" -r '$_SERVER["REQUEST_METHOD"] = getenv("METHOD");
@@ -568,7 +580,7 @@ pressed() {
 }
 lost "the Restore button puts a missing file back"
 out_of disk1 sh/a.txt
-pressed POST 200
+pressed POST started200
 content_is /mnt/disk1/sh/a.txt sh/a.txt
 sent "$(notice_text normal '1 synchronized files put back into their shares.')"
 check "the mover log names it" 1 "$(cat "$T"/logs/ca.mover.tuning/Mover_tuning_*.log 2>/dev/null | grep -cF 'Put back "/mnt/disk1/sh/a.txt"')"
@@ -580,7 +592,7 @@ check "the file stays missing" no "$([ -e /mnt/disk1/sh/a.txt ] && echo yes || e
 
 lost "while a move runs, the button starts nothing"
 out_of disk1 sh/a.txt
-(exec -a /usr/local/sbin/mover sleep 30) &
+bg /usr/local/sbin/mover sleep 30
 echo $! >/var/run/mover.pid
 pressed POST 409
 check "the file stays missing" no "$([ -e /mnt/disk1/sh/a.txt ] && echo yes || echo no)"
