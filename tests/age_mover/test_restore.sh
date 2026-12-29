@@ -343,6 +343,18 @@ for due in "95 yes" "0 no"; do
     content_is "$at/a.txt" older
 done
 
+# shellcheck disable=SC2086
+lost "of a hardlinked file, one name was restored and the other is a file saved in the share since: neither is replaced" $KEEP
+out_of disk1 sh/a.txt
+restore
+echo mine >/mnt/disk1/sh/b.txt
+mkdir -p /mnt/cache/sh && echo older >/mnt/cache/sh/a.txt && touch -d "$OLD" /mnt/cache/sh/a.txt && ln /mnt/cache/sh/{a,b}.txt
+sed -i 's/^lastCacheSync=.*/lastCacheSync="1700000000"/;t;$a lastCacheSync="1700000000"' /boot/config/plugins/ca.mover.tuning/ca.mover.tuning.cfg
+run_again
+content_is /mnt/disk1/sh/b.txt mine
+content_is /mnt/disk1/sh/a.txt sh/a.txt
+log_has 'files were not synchronized: something else is already in their place'
+
 NAME="the pool's file changes while its sync replaces the restored one: the next run copies it, and calls nothing edited"
 # shellcheck disable=SC2086
 back $KEEP

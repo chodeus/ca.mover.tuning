@@ -4084,9 +4084,9 @@ unrecordedDiffers() {
 }
 
 # whether the place of a name of the row holds a file edited since restoreCopies put it there, each in DIFFERS. A sync row whose
-# places hold restored files nobody edited is to replace them as it does its own copies, whatever the planner found recorded
+# places hold only restored files nobody edited replaces them as it does its own copies, whatever the planner found recorded
 restoredEdited() {
-    local f rel line own=""
+    local f rel line own="" others=""
     DIFFERS=() GONE=0
     [ -n "$RESTORED_ANY" ] && [ "$SYNC_RECORD_OK" = yes ] && [ "$FILETYPE" = f ] && ! towardShownPool || return 1
     for f in "${SYNCED_FILES_ARR[@]}"; do
@@ -4095,12 +4095,12 @@ restoredEdited() {
         is_there "$DESTINATION/$rel" || continue
         [ -n "$RECORD_INDEXED" ] || syncRecordIndex
         line=${RECORD_LINES[$RESTORED_KEY${DESTINATION#/mnt/}/$rel]-}
-        [ -n "$line" ] || continue
-        if [[ "$line" == "$(stat -c '%s|%.9Y' -- "$DESTINATION/$rel" 2>/dev/null)|"* ]]; then own=1
+        if [ -z "$line" ]; then others=1
+        elif [[ "$line" == "$(stat -c '%s|%.9Y' -- "$DESTINATION/$rel" 2>/dev/null)|"* ]]; then own=1
         elif ! same_copy "$SOURCE/$rel" "$DESTINATION/$rel"; then DIFFERS+=("$rel"); fi
     done
     [ ${#DIFFERS[@]} = 0 ] || return 0
-    [ -z "$own" ] || ACTION=${ACTION/#sync unrecorded/sync}
+    [ -z "$own" ] || [ -n "$others" ] || ACTION=${ACTION/#sync unrecorded/sync}
     return 1
 }
 
