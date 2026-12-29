@@ -283,8 +283,8 @@ function startMover()
         exit();
     }
 
-    // age_mover's own commands act on the run in progress, so the running check below (for start and reset) must not
-    // refuse them, and Unraid's old mover, which Move now may start, has none of them
+    // age_mover's own commands act on the run in progress or, as restorecopies, check for one themselves, so the running
+    // check below (for start and reset) must not refuse them; Unraid's old mover, which Move now may start, has none of them
     if (in_array($options, ["softstop", "pause", "resume", "status", "restorecopies", "debug"], true) === true) {
         passthru("/usr/local/emhttp/plugins/ca.mover.tuning/age_mover $options", $rc); // nosemgrep
         exit($rc);

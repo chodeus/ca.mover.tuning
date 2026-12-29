@@ -50,16 +50,19 @@ disk() {
 }
 sent() { check "notices" "$1" "$(cat "$NOTIFY_LOG" 2>/dev/null)"; }
 
-lost "the pool is gone: each copy goes back into its share, and its record line goes"
+lost "the pool is gone: each copy goes back into its share, and the record names it as restored, on the flash drive too"
 out_of disk1 sh/a.txt sh/d/b.txt
 mkdir -p /mnt/disk1/sh/d
 touch -d @1400000000 /mnt/disk1/sh/d
+mkdir -p /boot/ca.mover.tuning && gzip -c "$SYNC_RECORD" >/boot/ca.mover.tuning/sync.record.gz
+touch -d '-1 hour' /boot/ca.mover.tuning/sync.record.gz
 restore
 disk disk1 sh sh/a.txt sh/d sh/d/b.txt
 content_is /mnt/disk1/sh/d/b.txt sh/d/b.txt
 check "the file has its copy's date" "$DAY" "$(date -d "@$(stat -c %.9Y /mnt/disk1/sh/a.txt)" '+%F %T.%N')"
 check "the folder keeps its date" 1400000000 "$(stat -c %Y /mnt/disk1/sh/d)"
-recorded
+recorded .restored/user0/sh/a.txt .restored/user0/sh/d/b.txt
+check "the flash drive's copy is the same" "$(cat "$SYNC_RECORD")" "$(gzip -dc /boot/ca.mover.tuning/sync.record.gz)"
 log_has 'Put back "/mnt/disk1/sh/a.txt"'
 sent 'normal|2 synchronized files put back into their shares.'
 
@@ -78,7 +81,7 @@ restore
 holds cache sh sh/a.txt
 content_is /mnt/cache/sh/a.txt x
 disk disk1 "$OUT/sh" "$OUT/sh/a.txt" sh sh/b.txt
-recorded user0/sh/a.txt
+recorded user0/sh/a.txt .restored/user0/sh/b.txt
 sent 'normal|1 synchronized files put back into their shares.'
 
 lost "nothing is missing from the shares"
@@ -97,13 +100,23 @@ disk disk1 "$OUT/sh" "$OUT/sh/a.txt" sh
 disk disk2 sh sh/a.txt
 sent 'normal|1 synchronized files put back into their shares.'
 
+lost "the newer of two cannot go back: the older does not take its place"
+out_of disk1 sh/f/a.txt
+out_of disk2 sh/f/a.txt
+touch -d '2024-05-07' "/mnt/disk2/$OUT/sh/f/a.txt"
+mk disk2 sh/f
+restore 1
+disk disk1 "$OUT/sh" "$OUT/sh/f" "$OUT/sh/f/a.txt" sh
+disk disk2 "$OUT/sh" "$OUT/sh/f" "$OUT/sh/f/a.txt" sh sh/f
+log_has '0 synchronized files put back into their shares, 1 could not be.'
+
 lost "a copy on another pool goes back there"
 : >/boot/config/pools/other.cfg
 mkdir -p "/mnt/other/$OUT/sh" && echo o >"/mnt/other/$OUT/sh/o.txt"
 printf '%s|other/sh/o.txt\n' "$(stat -c '%s|%.9Y|%.9Z' "/mnt/other/$OUT/sh/o.txt")" >"$SYNC_RECORD"
 restore
 disk other sh sh/o.txt
-recorded
+recorded .restored/other/sh/o.txt
 
 lost "what is on the way to a file's place stays, and so does its copy; nothing goes through a link"
 out_of disk1 sh/f/a.txt sh/l/b.txt sh/c.txt
@@ -112,7 +125,7 @@ ln -s ../other /mnt/disk1/sh/l
 restore 1
 disk disk1 "$OUT/sh" "$OUT/sh/f" "$OUT/sh/f/a.txt" "$OUT/sh/l" "$OUT/sh/l/b.txt" other other/keep.txt sh sh/c.txt sh/f sh/l
 content_is /mnt/disk1/sh/f x
-recorded user0/sh/f/a.txt user0/sh/l/b.txt
+recorded user0/sh/f/a.txt user0/sh/l/b.txt .restored/user0/sh/c.txt
 log_has "Warning: could not put \"/mnt/disk1/$OUT/sh/f/a.txt\" back at \"/mnt/disk1/sh/f/a.txt\" (something else is in the place of its folder in the share)"
 log_has "back at \"/mnt/disk1/sh/l/b.txt\" (a link is in the place of its folder in the share)"
 sent "$(notice_text warning '1 synchronized files put back into their shares. 1 problem: 2 synchronized files could not be put back into their shares.' \
@@ -243,28 +256,63 @@ run_again
 check "share sh on the array holds what went back" "a.txt b.txt" "$(tree disk1/sh | paste -sd' ')"
 check "the new file's copy is out of the share" "new.txt" "$(tree "disk1/$OUT/sh" | paste -sd' ')"
 
-# shellcheck disable=SC2086
-lost "the pool was only not mounted: with it back, a run takes the copies out again, all but one edited in between" $KEEP
-out_of disk1 sh/a.txt sh/b.txt
-restore
-mkdir -p /mnt/cache/sh && cp -p /mnt/disk1/sh/{a,b}.txt /mnt/cache/sh
-echo edited >/mnt/disk1/sh/b.txt
-run_again
-check "the edited one alone stays in the share" "b.txt" "$(tree disk1/sh | paste -sd' ')"
-content_is /mnt/disk1/sh/b.txt edited
-content_is /mnt/cache/sh/b.txt sh/b.txt
-log_has '1 files were not synchronized: something else is already in their place'
-check "the other is out of it" "a.txt" "$(tree "disk1/$OUT/sh" | paste -sd' ')"
+# back [setting value]...: files a, b and c are restored, b is edited in the share, and the pool with all three is there again
+back() {
+    lost "$NAME" "$@"
+    out_of disk1 sh/a.txt sh/b.txt sh/c.txt
+    restore
+    mkdir -p /mnt/cache/sh && cp -p /mnt/disk1/sh/{a,b,c}.txt /mnt/cache/sh
+    echo edited >/mnt/disk1/sh/b.txt
+}
+# edited_stays <what it was not>: both files named b are as they were, and the log says why
+edited_stays() {
+    content_is /mnt/disk1/sh/b.txt edited
+    content_is /mnt/cache/sh/b.txt "${2-sh/b.txt}"
+    log_has "Not $1: something else is already at \"/mnt/user0/sh/b.txt\", edited since it was restored; move it aside to"
+}
 
-lost "the pool was only not mounted, and its files are due to move: the edited one stays, and so does the pool's" synchronizeCache yes movingThreshold 0 freeingThreshold 0
-out_of disk1 sh/a.txt sh/b.txt
-restore
-mkdir -p /mnt/cache/sh && cp -p /mnt/disk1/sh/{a,b}.txt /mnt/cache/sh
-echo edited >/mnt/disk1/sh/b.txt
+NAME="the pool was only not mounted: with it back, a run takes the copies out again, all but one edited in between"
+# shellcheck disable=SC2086
+back $KEEP
 run_again
-content_is /mnt/disk1/sh/b.txt edited
-content_is /mnt/cache/sh/b.txt sh/b.txt
-content_is /mnt/disk1/sh/a.txt sh/a.txt
-check "the other one moved" "b.txt" "$(tree cache/sh | paste -sd' ')"
+edited_stays synchronized
+check "it alone stays in the share" "b.txt" "$(tree disk1/sh | paste -sd' ')"
+check "the others are out of it" "a.txt c.txt" "$(tree "disk1/$OUT/sh" | paste -sd' ')"
+recorded .restored/user0/sh/b.txt user0/sh/a.txt user0/sh/c.txt
+log_has '1 files were not synchronized: something else is already in their place'
+
+CASE="the pool's own file changes later: the edited one still stays, until it is moved aside"
+echo later >/mnt/cache/sh/b.txt
+run_again
+edited_stays synchronized later
+mv /mnt/disk1/sh/b.txt /mnt/disk1/sh/mine.txt
+run_again
+content_is "/mnt/disk1/$OUT/sh/b.txt" later
+check "the file moved aside is the share's" "mine.txt" "$(tree disk1/sh | paste -sd' ')"
+recorded user0/sh/a.txt user0/sh/b.txt user0/sh/c.txt
+
+NAME="a file not edited since is the pool's to replace"
+# shellcheck disable=SC2086
+back $KEEP
+echo later >/mnt/cache/sh/a.txt
+run_again
+content_is "/mnt/disk1/$OUT/sh/a.txt" later
+
+NAME="Test Mode says the same of the edited one"
+# shellcheck disable=SC2086
+back $KEEP
+echo later >/mnt/cache/sh/b.txt
+sed -i 's/^testmode=.*/testmode="yes"/;t;$a testmode="yes"' /boot/config/plugins/ca.mover.tuning/ca.mover.tuning.cfg
+run_again
+edited_stays synchronized later
+
+for on in yes no; do
+    NAME="the files are due to move, Synchronize $on: the edited one stays, and so does the pool's"
+    back synchronizeCache "$on" movingThreshold 0 freeingThreshold 0
+    run_again
+    edited_stays moved
+    content_is /mnt/disk1/sh/a.txt sh/a.txt
+    check "the others moved" "b.txt" "$(tree cache/sh | paste -sd' ')"
+done
 
 finish

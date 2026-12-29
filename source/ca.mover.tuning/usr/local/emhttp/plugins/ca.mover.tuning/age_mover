@@ -67,6 +67,8 @@ SYNC_RECORD_UNTRUSTED="/var/run/ca.mover.tuning-sync.untrusted"
 RESYNC_KEPT="/var/run/ca.mover.tuning-resync.kept"
 # a record line less its first three fields is its key, storage/share/path
 SYNC_RECORD_KEY="^([^|]*[|]){3}"
+# leads the key of a line with the size and date of a file restoreCopies put back; no storage has this name
+RESTORED_KEY=".restored/"
 SYNC_RECORD_OK=""
 # "pool|secondary|share" of each share that synchronizes this run, whose stale copies syncRecordPrune removes
 PRUNE_SHARES=""
@@ -2433,7 +2435,8 @@ syncRecordDrop() {
     [ ! -f "$SYNC_RECORD_FLASH" ] || rm -f -- "$SYNC_RECORD_FLASH" 2>/dev/null
 }
 
-# applies the changes file ("+" and a record line, or "-" and a key; a key's last line wins) to the record, through a temporary file
+# applies the changes file ("+" and a record line, or "-" and a key; a key's last line wins) to the record, through a temporary
+# file; a RESTORED_KEY line goes with a change of its file's own key, as a sync or move of the file makes
 syncRecordMerge() {
     local changes="$SYNC_RECORD.changes" record=$SYNC_RECORD tmp whole
     [ -e "$changes" ] || return 0
@@ -2442,11 +2445,12 @@ syncRecordMerge() {
     # a last note with no newline is one a failed write (a full /tmp) cut short: it is left out
     whole=$(wc -l <"$changes") || return 1
     tmp=$(mktemp "$SYNC_RECORD.XXXXXX") || return 1
-    awk -v KEY="$SYNC_RECORD_KEY" -v WHOLE="$whole" '
+    awk -v KEY="$SYNC_RECORD_KEY" -v RESTORED="$RESTORED_KEY" -v WHOLE="$whole" '
         function key(l) { sub(KEY, "", l); return l }
         FILENAME == ARGV[1] && FNR > WHOLE { next }
         FILENAME == ARGV[1] { k = substr($0, 2); if ($0 ~ /^[+]/) { line[key(k)] = k } else line[k] = ""; next }
         { k = key($0) }
+        index(k, RESTORED) == 1 && !(k in line) && substr(k, length(RESTORED) + 1) in line { changed = 1; next }
         !(k in line) || line[k] == $0 { print; delete line[k]; next }
         { changed = 1 }
         END { for (k in line) if (line[k] != "") { print line[k]; changed = 1 }; exit changed ? 0 : 3 }' "$changes" "$record" >"$tmp"
@@ -2986,14 +2990,6 @@ copyNotBack() {
         mvlogger "Warning: could not put $(qp "$COPY_ON/$COPIES_DIR/$1") back at $(qp "$COPY_ON/$1")${why:+ (${why%%$'\n'*})}"
 }
 
-# whether a sync's place for name $1 (share/path) holds a newer file that the record does not know as its copy: one edited in the
-# share after restoreCopies, while the pool was away
-newerThere() {
-    [[ "$ACTION" == "sync "* ]] && [ "$SYNC_RECORD_OK" = yes ] && [ -f "$DESTINATION/$1" ] && [ "$DESTINATION/$1" -nt "$SOURCE/$1" ] || return 1
-    [ -n "$RECORD_INDEXED" ] || syncRecordIndex
-    [ -z "${RECORD_LINES[${DESTINATION#/mnt/}/$1]-}" ]
-}
-
 # before the checks of a row: the copies of its names go back into the share, where a sync or move from the primary replaces or
 # keeps them, and copiesOut takes them out again; those of a symbolic link stay out. False when one cannot go back
 copiesBack() {
@@ -3003,8 +2999,7 @@ copiesBack() {
     for f in "${SYNCED_FILES_ARR[@]}"; do
         rel=${f#"$SOURCE/./"}
         if ! copyOn "${DESTINATION#/mnt/}" "$rel" "$COPIES_DIR"; then
-            if [ "$ACTION" != "sync unrecorded from primary" ]; then ! newerThere "$rel" || others=1
-            else ! is_there "$DESTINATION/$rel" || others=1; fi
+            [ "$ACTION" != "sync unrecorded from primary" ] || ! is_there "$DESTINATION/$rel" || others=1
         elif [[ "$ACTION" != *" to secondary" ]] && { is_there "$DESTINATION/$rel" || placeHeld "$rel"; }; then
             others=1
         else
@@ -4085,6 +4080,17 @@ unrecordedDiffers() {
     local rel unrecorded=()
     for rel in "${DIFFERS[@]}"; do nameSyncs "$rel" && ! syncRecordHolds "$rel" && unrecorded+=("$rel"); done
     DIFFERS=("${unrecorded[@]}")
+}
+
+# drops from DIFFERS each name but those whose place holds a file edited since restoreCopies put it there
+restoredEdited() {
+    local rel line edited=()
+    for rel in "${DIFFERS[@]}"; do
+        [ -n "$RECORD_INDEXED" ] || syncRecordIndex
+        line=${RECORD_LINES[$RESTORED_KEY${DESTINATION#/mnt/}/$rel]-}
+        [ -z "$line" ] || [[ "$line" == "$(stat -c '%s|%.9Y' -- "$DESTINATION/$rel" 2>/dev/null)|"* ]] || edited+=("$rel")
+    done
+    DIFFERS=("${edited[@]}")
 }
 
 # drops from DIFFERS each name whose place holds a link too: a link row replaces that, never a file or folder, as a link has
@@ -5378,6 +5384,11 @@ processTheMoves() {
                 moveLeftHoldsMark
                 continue
             fi
+            # a file edited in its share after a restore, while the pool was away, is not the pool's to replace
+            if [[ "$ACTION" == *" from primary" ]] && [ "$SYNC_RECORD_OK" = yes ] && differentTargets && restoredEdited && [ ${#DIFFERS[@]} -gt 0 ]; then
+                notReplacing ", edited since it was restored"
+                continue
+            fi
             # synced for want of a recorded copy: something else at a name's place or on its way is not the
             # sync's to replace
             if [ "$ACTION" = "sync unrecorded from primary" ] && differentTargets && [ ${#DIFFERS[@]} -gt 0 ]; then
@@ -6257,7 +6268,7 @@ mayGoBack() {
 # puts each synchronized copy out of the shares whose file its share does not show, as after a pool is lost, back into the share
 # on its own disk or pool: never over anything, and the newest of two copies of a file. Exits 1 when some could not go back
 restoreCopies() {
-    local list entry rel at why unread="" stopped="" stuck desc flag=success FILETYPE=f FILESIZE=0
+    local list entry rel at why line unread="" stopped="" stuck desc flag=success FILETYPE=f FILESIZE=0
     local -A FOLDER_AT=() FOLDER_KEEP=() FOLDER_LAST=() seen=()
     local -a FOLDER_PENDING=() entries=() COPY_TOPS
     takeRun
@@ -6287,6 +6298,8 @@ restoreCopies() {
         if softStopAsked; then stopped=yes; break; fi
         at=${entry#* } COPY_ON=${at%%"/$COPIES_DIR/"*} rel=${entry#*"/$COPIES_DIR/"}
         if [ -n "${seen[$rel]-}" ] || is_there "/mnt/user/$rel"; then continue; fi
+        # also when it cannot go back: an older copy on another disk is not to take its place
+        seen[$rel]=1
         if ! mayGoBack "$rel"; then copyNotBack "$rel"; continue; fi
         if [ "$TESTMODE" != yes ]; then
             folderDatesBefore "$COPY_ON/$rel"
@@ -6295,15 +6308,15 @@ restoreCopies() {
             rmdirEmpty "${at%/*}" "$COPY_ON/$COPIES_DIR"
             entry=${COPY_ON#/mnt/}
             [[ ! "$entry" =~ ^disk[0-9]+$ ]] || entry=user0
-            [ "$SYNC_RECORD_OK" != yes ] || syncRecordChange "-$entry/$rel"
+            [ "$SYNC_RECORD_OK" != yes ] || ! line=$(stat -c '%s|%.9Y|%.9Z' -- "$COPY_ON/$rel" 2>/dev/null) ||
+                syncRecordChange "-$entry/$rel"$'\n'"+$line|$RESTORED_KEY$entry/$rel"
         fi
-        seen[$rel]=1 MOVEDFILES=$((MOVEDFILES + 1))
+        MOVEDFILES=$((MOVEDFILES + 1))
         [ "$MOVEDFILES" -gt "$DIFFER_LIST_MAX" ] ||
             mvlogger "$([ "$TESTMODE" = yes ] && echo 'TEST MODE: Would put' || echo Put) back $(qp "$COPY_ON/$rel")"
     done
     folderDatesRestore
-    # the flash drive's copy of the record would bring back the lines of what went back
-    [ "$MOVEDFILES" = 0 ] || [ "$SYNC_RECORD_OK" != yes ] || { syncRecordDrop && syncRecordMerge && syncRecordSave; }
+    [ "$MOVEDFILES" = 0 ] || [ "$SYNC_RECORD_OK" != yes ] || { syncRecordMerge && syncRecordSave now; }
     stuck=$BACKFAILED
     copiesStayed
     mvlogger "$MOVEDFILES synchronized files $([ "$TESTMODE" = yes ] && echo 'would be ')put back into their shares, $stuck could not be. A file its share shows keeps its copy where it is."

@@ -340,7 +340,6 @@ begin "a file changed since the last sync replaces its copy, as before, and is r
 mk cache sh/d.txt
 mkdir -p /mnt/user0/sh
 printf 'older\n' >/mnt/user0/sh/d.txt
-touch -d "$OLD" /mnt/user0/sh/d.txt
 plan sh/d.txt
 actions "sync from primary: sh/d.txt"
 run_moves
