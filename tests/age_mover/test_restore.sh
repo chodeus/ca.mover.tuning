@@ -370,6 +370,23 @@ run_again
 log_lacks 'edited since it was restored'
 content_is "/mnt/disk1/$OUT/sh/a.txt" later more
 
+for due in 95 0; do
+    NAME="a transfer onto a file not edited since fails, at a threshold of $due%: the file stays the pool's to replace"
+    back synchronizeCache yes movingThreshold "$due" freeingThreshold "$due"
+    rm /mnt/{disk1,cache}/sh/{b,c}.txt
+    echo older >/mnt/cache/sh/a.txt && touch -d "$OLD" /mnt/cache/sh/a.txt
+    sed -i 's/^lastCacheSync=.*/lastCacheSync="1700000000"/;t;$a lastCacheSync="1700000000"' /boot/config/plugins/ca.mover.tuning/ca.mover.tuning.cfg
+    # shellcheck disable=SC2016
+    standin rsync 'case "$*" in *--version*) ;; *) echo "rsync: write failed: No space left on device (28)" >&2; exit 11 ;; esac'
+    run_again
+    rm "$T/bin/rsync" && hash -r
+    log_has 'No space left on device'
+    content_is /mnt/cache/sh/a.txt older
+    run_again
+    log_lacks 'something else is already at'
+    content_is "$([ "$due" = 0 ] && echo /mnt/disk1/sh/a.txt || echo "/mnt/disk1/$OUT/sh/a.txt")" older
+done
+
 # shellcheck disable=SC2086
 lost "a stop right after a copy is back leaves it noted as restored" $KEEP
 out_of disk1 sh/a.txt

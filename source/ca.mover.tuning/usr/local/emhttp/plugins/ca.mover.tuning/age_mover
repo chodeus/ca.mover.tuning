@@ -4107,14 +4107,30 @@ restoredEdited() {
 # before the transfer of names $@ (share/path): what it puts in the place of a restored file is not that file
 restoredReplaced() {
     local rel key
+    REPLACED=()
     [ -n "$RESTORED_ANY" ] || return 0
     [ -n "$RECORD_INDEXED" ] || syncRecordIndex
     for rel; do
         key=$RESTORED_KEY${DESTINATION#/mnt/}/$rel
         [ -n "${RECORD_LINES[$key]-}" ] || continue
         ! unraidMoveLeaves "$rel" || continue
+        [ "$TESTMODE" = yes ] || REPLACED[$rel]=${RECORD_LINES[$key]}
         RECORD_LINES[$key]=""
         [ "$TESTMODE" = yes ] || [ "$SYNC_RECORD_OK" != yes ] || syncRecordChange "-$key"
+    done
+}
+
+# after the transfer: notes again each restored file still in its place, as after one that failed, or the next run would take it
+# for something else there
+restoredKept() {
+    local rel line
+    for rel in "${!REPLACED[@]}"; do
+        line=${REPLACED[$rel]}
+        [[ "$line" == "$(stat -c '%s|%.9Y' -- "$DESTINATION/$rel" 2>/dev/null)|"* ]] || continue
+        is_there "$SOURCE/$rel" || continue
+        ! same_copy "$SOURCE/$rel" "$DESTINATION/$rel" || continue
+        RECORD_LINES[$RESTORED_KEY${DESTINATION#/mnt/}/$rel]=$line
+        [ "$SYNC_RECORD_OK" != yes ] || syncRecordChange "+$line"
     done
 }
 
@@ -5218,6 +5234,8 @@ processTheMoves() {
     local -A SENT=()
     # the sync record's lines by key, read once (syncRecordIndex)
     local -A RECORD_LINES=()
+    # the lines restoredReplaced took from it for the row in hand, by name
+    local -A REPLACED=()
     local RECORD_INDEXED="" HELD_LINE="" RESTORED_ANY=""
     # most records name no restored file: their runs need no index for them
     [ "$SYNC_RECORD_OK" != yes ] || ! grep -qF "|$RESTORED_KEY" "$SYNC_RECORD" 2>/dev/null || RESTORED_ANY=1
@@ -5539,6 +5557,7 @@ processTheMoves() {
                 fi
             fi
             copyWatchStop
+            restoredKept
             # a name of the file changed during the transfer: rsyncMove or installNoReplace kept every source
             if [ "$names_changed" != 0 ]; then
                 leftForNames "Gained a name outside this run's plan during its move"
