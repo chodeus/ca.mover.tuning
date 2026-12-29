@@ -3007,16 +3007,17 @@ copiesBack() {
     [ ${#COPIES_OUT[@]} -eq 0 ] || ACTION=${ACTION/#sync unrecorded/sync}
 }
 
-# whether the sync row in hand has nothing to send, as after Resynchronize: the copy of each name, which copiesBack left out of
-# the share, is as its file. Each gets its file's owner, mode and attributes, as rsync gives them, and is noted again
+# whether the sync row in hand has nothing to send, as after Resynchronize: the copies of its names, which copiesBack left out
+# of the share, are as their file and one file too. Each gets its file's owner, mode and attributes, and is noted again
 copiesCurrent() {
-    local f rel copy
+    local f rel copy first=""
     [[ "$ACTION" == "sync "* ]] && [ ${#COPIES_OUT[@]} = ${#SYNCED_FILES_ARR[@]} ] && ! rowIsLink || return 1
     for f in "${SYNCED_FILES_ARR[@]}"; do
         rel=${f#"$SOURCE/./"}
         ! is_there "$DESTINATION/$rel" && copyOn "${DESTINATION#/mnt/}" "$rel" "$COPIES_DIR" || return 1
         copy=$COPY_ON/$COPIES_DIR/$rel
-        same_copy "$SOURCE/$rel" "$copy" && cp -a --attributes-only -- "$SOURCE/$rel" "$copy" 2>/dev/null || return 1
+        same_copy "$SOURCE/$rel" "$copy" && same_inode "${first:=$copy}" "$copy" || return 1
+        cp -a --attributes-only -- "$SOURCE/$rel" "$copy" 2>/dev/null || return 1
         [ "$SYNC_RECORD_OK" != yes ] ||
             syncRecordCopyNote "$rel" "$(stat -c '%s|%Y' -- "$SOURCE/$rel" 2>/dev/null)" "$COPY_ON/$COPIES_DIR"
     done

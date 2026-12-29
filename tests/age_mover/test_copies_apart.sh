@@ -181,6 +181,7 @@ run_moves
 share_is
 copies_are sh sh/a.txt sh/b.txt
 content_is "/mnt/disk1/$OUT/sh/b.txt" newer
+content_is "/mnt/disk1/$OUT/sh/a.txt" x
 check "the copy as its file is not written again" "$was" "$(stat -c %i "/mnt/disk1/$OUT/sh/a.txt")"
 check "the copy has its file's mode" 640 "$(stat -c %a "/mnt/disk1/$OUT/sh/a.txt")"
 recorded user0/sh/a.txt user0/sh/b.txt
@@ -188,6 +189,25 @@ counter MOVEDFILES 2
 counter NOTMOVEDFILES 0
 counter REMAINING_CACHE_FILES 0
 log_count 1 'Already synchronized'
+
+for was in two one; do
+    out "Resynchronize leaves the names of a hardlinked file one copy out of the share: before, $was"
+    copied sh/a.txt sh/b.txt
+    : >"$SYNC_RECORD"
+    ln -f /mnt/cache/sh/a.txt /mnt/cache/sh/b.txt
+    touch -d "$OLD" /mnt/cache/sh/a.txt "/mnt/disk1/$OUT/sh/a.txt" "/mnt/disk1/$OUT/sh/b.txt"
+    [ $was = two ] || ln -f "/mnt/disk1/$OUT/sh/a.txt" "/mnt/disk1/$OUT/sh/b.txt"
+    apart
+    plan sh/a.txt sh/b.txt
+    run_moves
+    share_is
+    copies_are sh sh/a.txt sh/b.txt
+    one_file "/mnt/disk1/$OUT/sh/a.txt" "/mnt/disk1/$OUT/sh/b.txt"
+    log_count "$([ $was = two ] && echo 0 || echo 1)" 'Already synchronized'
+    recorded user0/sh/a.txt user0/sh/b.txt
+    counter NOTMOVEDFILES 0
+    no_part
+done
 
 out "the copies an older version left in the share go out of it at the end of a run, each folder's date kept"
 inside sh/d/a.txt sh/d/b.txt sh/c.txt
