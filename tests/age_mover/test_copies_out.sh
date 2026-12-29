@@ -261,6 +261,21 @@ content_is /mnt/user0/sh/a.txt newer
 rm -f "$T/after.sh" "$T/after.ran" "$T/scripts.pid"
 AFTER_DUE=""
 
+out "a link made again with the same target is synchronized once, not in each run"
+mk cache sh/keep.txt
+ln -s nowhere /mnt/cache/sh/l
+touch -h -d "$OLD" /mnt/cache/sh/l
+plan sh/l
+run_moves
+copies_are sh sh/l
+touch -h -d @1650000000 /mnt/cache/sh/l
+plan sh/l
+actions 'sync from primary: sh/l'
+run_moves
+copies_are sh sh/l
+plan sh/l
+actions 'keep on primary: sh/l'
+
 out "copies that cannot go out stay in the share, and the log says so once"
 mk cache sh/a.txt sh/b.txt
 mkdir "$T/elsewhere.link" && ln -s "$T/elsewhere.link" "/mnt/disk1/$OUT"

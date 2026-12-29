@@ -29,24 +29,24 @@ prune() {
 }
 # inside <share/path>...: a kept file and its recorded copy in the share, as a version without the folder left them
 inside() { local p; for p; do mk cache "$p" && copy_of "$p" && line_of "$p" >>"$SYNC_RECORD"; done; }
-# apart: share sh on disk1 is a file system of its own, as a ZFS dataset is, which a stand-in stat says unless one is mounted there;
-# no rename or hard link leads out of it or into it
+# apart [folder]: share sh, or that folder, on disk1 is a file system of its own, as a ZFS dataset is, which a stand-in stat says unless
+# one is mounted there; no rename or hard link leads out of it or into it
 apart() {
-    local real cross
-    mkdir -p /mnt/disk1/sh
+    local at=/mnt/disk1/${1:-sh} real cross
+    mkdir -p "$at"
     real=$(PATH=${PATH#"$T/bin:"} command -v stat)
-    [ "$("$real" -c %d /mnt/disk1)" = "$("$real" -c %d /mnt/disk1/sh)" ] || return 0
+    [ "$("$real" -c %d /mnt/disk1)" = "$("$real" -c %d "$at")" ] || return 0
     # shellcheck disable=SC2016 # the stand-ins expand their own
     standin stat 'case "$1 $2" in "-c %d"*)
     f=$2 rc=0; shift 3
     for p; do
         o=$('"$real"' -c "$f" -- "$p") || { rc=1; continue; }
-        case $p in /mnt/disk1/sh | /mnt/disk1/sh/*) o=9$o ;; esac
+        case $p in '"$at | $at"'/*) o=9$o ;; esac
         printf "%s\n" "$o"
     done
     exit $rc ;; esac'
     # shellcheck disable=SC2016
-    cross='in=0 out=0; for p; do case $p in /mnt/disk1/sh/*) in=1 ;; /mnt/disk1/'$OUT'/*) out=1 ;; esac; done
+    cross='in=0 out=0; for p; do case $p in '"$at"'/*) in=1 ;; /mnt/disk1/'$OUT'/*) out=1 ;; esac; done
 [ $in$out != 11 ] || { echo "${0##*/}: Invalid cross-device link" >&2; exit 1; }'
     standin mv "$cross"
     standin ln "$cross"

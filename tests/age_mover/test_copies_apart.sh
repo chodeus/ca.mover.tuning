@@ -101,6 +101,8 @@ copied sh/a.txt sh/b.txt
 printf 'newer\n' >/mnt/cache/sh/b.txt
 old sh/a.txt sh/b.txt
 touch -d "$OLD" "/mnt/disk1/$OUT/sh/a.txt"
+# its mode changed since the sync
+chmod 640 /mnt/cache/sh/a.txt
 was=$(stat -c %i "/mnt/disk1/$OUT/sh/a.txt")
 apart
 plan sh/a.txt sh/b.txt
@@ -110,6 +112,7 @@ share_is
 copies_are sh sh/a.txt sh/b.txt
 content_is "/mnt/disk1/$OUT/sh/b.txt" newer
 check "the copy as its file is not written again" "$was" "$(stat -c %i "/mnt/disk1/$OUT/sh/a.txt")"
+check "the copy has its file's mode" 640 "$(stat -c %a "/mnt/disk1/$OUT/sh/a.txt")"
 recorded user0/sh/a.txt user0/sh/b.txt
 counter MOVEDFILES 2
 counter NOTMOVEDFILES 0
@@ -125,16 +128,86 @@ apart
 TESTMODE=yes prune
 share_is c.txt d d/a.txt d/b.txt
 log_count 1 'TEST MODE: [sh] would take 3 synchronized copies out of the share'
+standin cp "grep -c 'this can take long' '$MOVER_LOG' >>'$T/said'"
+rm -f "$T/said"
 prune
 share_is d
 copies_are sh sh/c.txt sh/d sh/d/a.txt sh/d/b.txt
 no_part
 check "the folders on the array keep their dates" "1400000000 1500000000" "$(stat -c %Y /mnt/user0/sh /mnt/user0/sh/d | paste -sd' ')"
-log_count 1 'the share is a file system of its own on disk1, so each is copied, which can take long'
+log_count 1 '[sh] each copy that goes out of the share on disk1 is copied, as its folder is a file system of its own there: this can take long'
+check "the log said so before the first" 1 "$(sort -u "$T/said")"
 log_lacks Warning
 rm /mnt/cache/sh/c.txt
 prune
 copies_are sh sh/d sh/d/a.txt sh/d/b.txt
+
+out "a folder that is a file system of its own in a share that is none: a changed file is copied out of it once, never back into it"
+copied sh/db/a.txt
+printf 'newer\n' >/mnt/cache/sh/db/a.txt
+apart sh/db
+standin cp "echo cp >>'$T/copies'"
+rm -f "$T/copies"
+plan sh/db/a.txt
+run_moves
+share_is db
+content_is "/mnt/disk1/$OUT/sh/db/a.txt" newer
+no_part
+check "one copy was made" cp "$(cat "$T/copies")"
+together
+
+out "a folder that is a file system of its own in a share that is none keeps its copies before Unraid 6.12.6"
+mk cache sh/db/a.txt
+apart sh/db
+UNRAID_VERSION=6.12.5
+plan sh/db/a.txt
+run_moves
+share_is db db/a.txt
+log_count 1 "$STAYS"
+log_has 'ZFS before Unraid 6.12.6'
+UNRAID_VERSION=7.2.0
+together
+
+out "a copy that takes less room than its size goes out where only its size does not fit"
+mk cache sh/a.txt
+truncate -s 1M /mnt/cache/sh/a.txt
+copy_of sh/a.txt
+line_of sh/a.txt >>"$SYNC_RECORD"
+apart
+# 200 KiB free
+standin stat "[ \"\$1 \$2\" != '-f -c' ] || { echo '200 1024'; exit; }
+$(sed '1d;$d' "$T/bin/stat" 2>/dev/null)"
+: | list
+prune
+share_is
+copies_are sh sh/a.txt
+log_lacks Warning
+together
+
+out "a copy whose inode an earlier hardlinked one had, of the same size and date, keeps what it holds"
+mk cache sh/a.txt
+ln /mnt/cache/sh/a.txt /mnt/cache/sh/b.txt
+printf 'z\n' >/mnt/cache/sh/c.txt
+old sh/a.txt sh/c.txt
+apart
+# the array gives each copy the inode number 7
+standin stat "[[ \"\$2\" != %d:%i\\|* ]] || { \"\$(PATH=\${PATH#*:} command -v stat)\" \"\$@\" | sed -E 's/^([0-9]+):[0-9]+/9\1:7/'; exit; }
+$(sed '1d;$d' "$T/bin/stat" 2>/dev/null)"
+plan sh/a.txt sh/b.txt sh/c.txt
+run_moves
+share_is
+one_file "/mnt/disk1/$OUT/sh/a.txt" "/mnt/disk1/$OUT/sh/b.txt"
+content_is "/mnt/disk1/$OUT/sh/c.txt" z
+together
+
+out "test mode, Unraid's move: a due file whose copy stays out of the share moves with that tool" movefilesTool move
+copied sh/a.txt
+apart
+row 'move from primary' f sh/a.txt | list
+SYNC_RECORD_OK=yes TESTMODE=yes
+run_moves
+log_lacks 'as with the Rsync tool'
+together
 
 for by in sync end; do
     out "a file renamed as its copy goes out of the share keeps that copy, as the share shows it: $by of a run"
