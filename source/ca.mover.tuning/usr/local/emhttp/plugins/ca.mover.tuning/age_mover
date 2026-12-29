@@ -2729,6 +2729,15 @@ copyStores() {
     [ "$1" != user0 ] || COPY_STORES=(/mnt/disk[0-9] /mnt/disk[1-9][0-9])
 }
 
+# sets COPY_TOPS to each folder of copies there is, on any array disk or pool
+copyTops() {
+    local store top
+    COPY_TOPS=()
+    copyStores user0
+    while IFS= read -r store; do COPY_STORES+=("/mnt/$store"); done < <(poolNames)
+    for top in "${COPY_STORES[@]/%//$COPIES_DIR}"; do [ ! -d "$top" ] || [ -L "$top" ] || COPY_TOPS+=("$top"); done
+}
+
 # whether a folder that leads from $1 to name $2 is a link: what is there is not below $1
 linkAbove() {
     local rel=$2
@@ -2966,10 +2975,23 @@ copiesOut() {
 copyBack() {
     local SOURCE=$2 DESTINATION=$COPY_ON at=$COPY_ON/$COPIES_DIR/$1 why=""
     if installMkdir "${1%/*}" && ! is_there "$COPY_ON/$1" && copyMove "$at" "$COPY_ON/$1" -n; then return 0; fi
+    copyNotBack "$1"
+    return 1
+}
+
+# logs that the copy at COPY_ON of name $1 (share/path) did not go back, and the caller's why; copiesStayed counts those not named
+copyNotBack() {
     BACKFAILED=$((BACKFAILED + 1))
     [ "$BACKFAILED" -gt "$DIFFER_LIST_MAX" ] ||
-        mvlogger "Warning: could not put $(qp "$at") back at $(qp "$COPY_ON/$1")${why:+ (${why%%$'\n'*})}"
-    return 1
+        mvlogger "Warning: could not put $(qp "$COPY_ON/$COPIES_DIR/$1") back at $(qp "$COPY_ON/$1")${why:+ (${why%%$'\n'*})}"
+}
+
+# whether a sync's place for name $1 (share/path) holds a newer file that the record does not know as its copy: one edited in the
+# share after restoreCopies, while the pool was away
+newerThere() {
+    [[ "$ACTION" == "sync "* ]] && [ "$SYNC_RECORD_OK" = yes ] && [ -f "$DESTINATION/$1" ] && [ "$DESTINATION/$1" -nt "$SOURCE/$1" ] || return 1
+    [ -n "$RECORD_INDEXED" ] || syncRecordIndex
+    [ -z "${RECORD_LINES[${DESTINATION#/mnt/}/$1]-}" ]
 }
 
 # before the checks of a row: the copies of its names go back into the share, where a sync or move from the primary replaces or
@@ -2981,7 +3003,8 @@ copiesBack() {
     for f in "${SYNCED_FILES_ARR[@]}"; do
         rel=${f#"$SOURCE/./"}
         if ! copyOn "${DESTINATION#/mnt/}" "$rel" "$COPIES_DIR"; then
-            [ "$ACTION" != "sync unrecorded from primary" ] || ! is_there "$DESTINATION/$rel" || others=1
+            if [ "$ACTION" != "sync unrecorded from primary" ]; then ! newerThere "$rel" || others=1
+            else ! is_there "$DESTINATION/$rel" || others=1; fi
         elif [[ "$ACTION" != *" to secondary" ]] && { is_there "$DESTINATION/$rel" || placeHeld "$rel"; }; then
             others=1
         else
@@ -4643,9 +4666,10 @@ installMkdir() {
         p+=${p:+/}${rest%%/*}
         rest=${rest#*/}
         [ ! -d "$DESTINATION/$p" ] || continue
-        logged mkdir -- "$DESTINATION/$p" || return 1
+        # before the mkdir: with copyBack's /mnt/user as SOURCE, the new folder would be its own reference
         as=$SOURCE/$p
         [ -d "$as" ] || as=$DESTINATION/${p%/*}
+        logged mkdir -- "$DESTINATION/$p" || return 1
         logged chown --reference="$as" -- "$DESTINATION/$p"
         logged chmod --reference="$as" -- "$DESTINATION/$p"
     done
@@ -5951,9 +5975,8 @@ startRefused() {
     exit "$1"
 }
 
-# a run's opening: pid file, settings, the checks that stop it, old lists removed, progress shown
-openRun() {
-
+# the pid file, or exit 1; from here the run's end removes it and sends its notice
+takeRun() {
     # Do not start if already running
     if ! takePidFile; then
         echo "mover: already running"
@@ -5977,6 +6000,39 @@ openRun() {
 
     # Detect execution source (cron/cli/web)
     detect_run_method
+}
+
+# the global settings; a run whose settings file is missing, empty or not readable does not start
+settingsOrRefuse() {
+    case $(cfg_state "$MOVERTUNINGCFGFILE") in
+    missing)
+        mvlogger "Fatal error: $MOVERTUNINGCFGFILE does not exist, check this."
+        noticeLine "%s does not exist" "failure" "$MOVERTUNINGCFGFILE"
+        startRefused 3
+        ;;
+    unreadable)
+        mvlogger "Fatal error: $MOVERTUNINGCFGFILE cannot be read, so nothing is moved."
+        noticeLine "%s cannot be read" "failure" "$MOVERTUNINGCFGFILE"
+        startRefused 3
+        ;;
+    empty)
+        mvlogger "Fatal error: $MOVERTUNINGCFGFILE holds no settings, so nothing is moved."
+        noticeLine "%s holds no settings" "failure" "$MOVERTUNINGCFGFILE"
+        startRefused 3
+        ;;
+    esac
+    #Get Mover Tuning Settings
+    getMoverSettings "$MOVERTUNINGCFGFILE"
+
+    # If $TESTMODE is set to "yes", log a warning message indicating that the test mode is enabled and should be disabled to run the mover.
+    if [ "$TESTMODE" = "yes" ]; then
+        mvlogger "Warning: Test Mode (dry run) is currently enabled. Please disable it to perform the actual file move."
+    fi
+}
+
+# a run's opening: pid file, settings, the checks that stop it, old lists removed, progress shown
+openRun() {
+    takeRun
 
     # Only start if config OK
     if [ -f $UNRAIDCFGFILE ]; then
@@ -6008,30 +6064,7 @@ openRun() {
 
     mvlogger "$(titleLine "Global settings" '-')"
 
-    case $(cfg_state "$MOVERTUNINGCFGFILE") in
-    missing)
-        mvlogger "Fatal error: $MOVERTUNINGCFGFILE does not exist, check this."
-        noticeLine "%s does not exist" "failure" "$MOVERTUNINGCFGFILE"
-        startRefused 3
-        ;;
-    unreadable)
-        mvlogger "Fatal error: $MOVERTUNINGCFGFILE cannot be read, so nothing is moved."
-        noticeLine "%s cannot be read" "failure" "$MOVERTUNINGCFGFILE"
-        startRefused 3
-        ;;
-    empty)
-        mvlogger "Fatal error: $MOVERTUNINGCFGFILE holds no settings, so nothing is moved."
-        noticeLine "%s holds no settings" "failure" "$MOVERTUNINGCFGFILE"
-        startRefused 3
-        ;;
-    esac
-    #Get Mover Tuning Settings
-    getMoverSettings "$MOVERTUNINGCFGFILE"
-
-    # If $TESTMODE is set to "yes", log a warning message indicating that the test mode is enabled and should be disabled to run the mover.
-    if [ "$TESTMODE" = "yes" ]; then
-        mvlogger "Warning: Test Mode (dry run) is currently enabled. Please disable it to perform the actual file move."
-    fi
+    settingsOrRefuse
 
     warn_freeing_above_moving
 
@@ -6207,6 +6240,90 @@ start() {
     closeRun
     reportTotals
     mvlogger "Mover tuning plugin done!"
+}
+
+# whether the copy at COPY_ON of name $1 (share/path), which its share does not show, may go back there; else why not in the
+# caller's why
+mayGoBack() {
+    local said=""
+    why=""
+    if [ ! -d "/mnt/user/${1%%/*}" ]; then why="there is no share ${1%%/*}: create it, then restore again"
+    elif linkAbove /mnt/user "$1" || linkAbove "$COPY_ON" "$1"; then why="a link is in the place of its folder in the share"
+    elif shareHides "$1"; then why="something else is in the place of its folder in the share"
+    else syncRecordGone "$1" /mnt/user || why=${said:-its file is there}; fi
+    [ -z "$why" ]
+}
+
+# puts each synchronized copy out of the shares whose file its share does not show, as after a pool is lost, back into the share
+# on its own disk or pool: never over anything, and the newest of two copies of a file. Exits 1 when some could not go back
+restoreCopies() {
+    local list entry rel at why unread="" stopped="" stuck desc flag=success FILETYPE=f FILESIZE=0
+    local -A FOLDER_AT=() FOLDER_KEEP=() FOLDER_LAST=() seen=()
+    local -a FOLDER_PENDING=() entries=() COPY_TOPS
+    takeRun
+    START_TIME=$(date +%s)
+    settingsOrRefuse
+    if ! mountpoint -q /mnt/user; then
+        mvlogger "Fatal error: /mnt/user is not mounted, so no file is put back: start the array first."
+        noticeLine "%s is not mounted: no file was put back" "failure" /mnt/user
+        startRefused 5
+    fi
+    [ "$TESTMODE" = yes ] || ! syncRecordRead || SYNC_RECORD_OK=yes
+    mvlogger "$(titleLine 'RESTORING SYNCHRONIZED FILES' '*')"
+    copyTops
+    if [ ${#COPY_TOPS[@]} -gt 0 ]; then
+        if ! list=$(mktemp 2>&1); then
+            unread=$list
+        else
+            unread=$({
+                find "${COPY_TOPS[@]}" -mindepth 2 ! -type d ! -name "$(installTmpName copies)" -printf '%T@ %p\0' >"$list"
+                LC_ALL=C sort -z -rn -o "$list" -- "$list"
+            } 2>&1)
+            mapfile -t -d '' entries <"$list"
+            rm -f -- "$list"
+        fi
+    fi
+    for entry in "${entries[@]}"; do
+        if softStopAsked; then stopped=yes; break; fi
+        at=${entry#* } COPY_ON=${at%%"/$COPIES_DIR/"*} rel=${entry#*"/$COPIES_DIR/"}
+        if [ -n "${seen[$rel]-}" ] || is_there "/mnt/user/$rel"; then continue; fi
+        if ! mayGoBack "$rel"; then copyNotBack "$rel"; continue; fi
+        if [ "$TESTMODE" != yes ]; then
+            folderDatesBefore "$COPY_ON/$rel"
+            copyBack "$rel" /mnt/user || continue
+            folderDatesAfter
+            rmdirEmpty "${at%/*}" "$COPY_ON/$COPIES_DIR"
+            entry=${COPY_ON#/mnt/}
+            [[ ! "$entry" =~ ^disk[0-9]+$ ]] || entry=user0
+            [ "$SYNC_RECORD_OK" != yes ] || syncRecordChange "-$entry/$rel"
+        fi
+        seen[$rel]=1 MOVEDFILES=$((MOVEDFILES + 1))
+        [ "$MOVEDFILES" -gt "$DIFFER_LIST_MAX" ] ||
+            mvlogger "$([ "$TESTMODE" = yes ] && echo 'TEST MODE: Would put' || echo Put) back $(qp "$COPY_ON/$rel")"
+    done
+    folderDatesRestore
+    # the flash drive's copy of the record would bring back the lines of what went back
+    [ "$MOVEDFILES" = 0 ] || [ "$SYNC_RECORD_OK" != yes ] || { syncRecordDrop && syncRecordMerge && syncRecordSave; }
+    stuck=$BACKFAILED
+    copiesStayed
+    mvlogger "$MOVEDFILES synchronized files $([ "$TESTMODE" = yes ] && echo 'would be ')put back into their shares, $stuck could not be. A file its share shows keeps its copy where it is."
+    closeRun
+    if [ "$TESTMODE" = yes ]; then
+        flag=warning desc=$(translate_text "TEST MODE: %s synchronized files would be put back into their shares." "$MOVEDFILES")
+    elif [ $((MOVEDFILES + stuck)) = 0 ] && [ -z "$unread$stopped" ]; then
+        desc=$(translate_text "No synchronized file was missing from its share.")
+    else
+        desc=$(translate_text "%s synchronized files put back into their shares." "$MOVEDFILES")
+    fi
+    [ "$stuck" = 0 ] || noticeLine "%s synchronized files could not be put back into their shares" "failure" "$stuck"
+    if [ -n "$unread" ]; then
+        mvlogger "Warning: some copies could not be read: $unread"
+        noticeLine "Some copies could not be read" "failure"
+    fi
+    [ -z "$stopped" ] || noticeLine "Stopped before its end: restore again for the rest" "warning"
+    runNotice "$desc" "$flag"
+    [ "$stuck" = 0 ] && [ -z "$unread" ]
+    exit
 }
 
 # before Unraid's move (with_scripts), which leaves a file whose target exists: the files of the cache:yes shares that
@@ -6552,10 +6669,10 @@ usage() {
     echo "Usage:"
     if version_ge "$UNRAID_VERSION" "7.2.1"; then
         echo "  $0 | age_mover start  # Uses age_mover only (Unraid >=7.2.1)"
-        echo "  $0 | age_mover stop | softstop | pause | resume | status | reset | debug"
+        echo "  $0 | age_mover stop | softstop | pause | resume | status | reset | restorecopies | debug"
     else
         echo "  $0 | mover start  # Can use mover or age_mover"
-        echo "  $0 | mover stop | softstop | pause | resume | status | reset | debug"
+        echo "  $0 | mover stop | softstop | pause | resume | status | reset | restorecopies | debug"
     fi
     echo
     echo "Commands:"
@@ -6567,6 +6684,7 @@ usage() {
     echo "  resume   - Resume a paused run. The next scheduled run or a cache watchdog trigger also resumes it."
     echo "  status   - Check if the mover is running."
     echo "  reset    - Reset plugin config and schedules to default values and delete the override config folder."
+    echo "  restorecopies - Put synchronized files that are missing from their shares, as after a pool is lost, back from their copies."
     echo "  debug    - Create plugin diagnostics ZIP at /boot/logs/ca.mover.tuning-debug-<date-time>.zip"
     echo "  watchdog - Start a run when a cache:yes share's primary pool reaches the Cache watchdog trigger level (run by cron)."
     exit 1
@@ -6834,6 +6952,9 @@ forgetrecord)
     ;;
 movesynced)
     movesynced
+    ;;
+restorecopies)
+    restoreCopies
     ;;
 saverecord)
     saveRecord

@@ -1,0 +1,257 @@
+#!/bin/bash
+# shellcheck disable=SC2034 # the settings set here are read by age_mover's functions
+# `age_mover restorecopies`: each synchronized copy out of the shares whose file is missing from its share, as after a pool is
+# lost, goes back into it. The real command, on Unraid's paths; /mnt/user is a link to the one storage the shares show.
+. "$(dirname "$0")/lib.sh"
+. "$HERE/record_lib.sh"
+. "$HERE/copies_lib.sh"
+unraid_paths
+printf '#!/bin/bash\n:\n' >"$T/bin/logger" && chmod 755 "$T/bin/logger"
+echo 'version="7.2.0"' >/etc/unraid-version
+export MOVER_RUN_METHOD=cron
+SYNC_RECORD=$(sed -n 's/^SYNC_RECORD="\(.*\)"$/\1/p' "$AM")
+DAY='2024-05-06 07:08:09.123456789'
+
+# lost <case> [key value]...: share sh, whose pool was removed from the server: the shares show what disk1 holds
+lost() {
+    share "$1" yes loggingFolder "$T/logs" "${@:2}"
+    rm -rf /mnt/cache /mnt/user /boot/config/pools/*.cfg /boot/ca.mover.tuning "$T/logs" "${SYNC_RECORD%/*}" "$NOTIFY_LOG" "$NOTIFY_LOG.links" \
+        /var/run/moversoft.stop
+    together
+    mkdir -m 700 "${SYNC_RECORD%/*}"
+    mkdir -p /mnt/disk1/sh
+    shown_from disk1
+    echo /mnt/user >>"$T/mounts"
+}
+# out_of <disk> <share/path>...: a synchronized copy out of its share there, which holds its own name, and its record line
+out_of() {
+    local on=$1 p at
+    shift
+    for p; do
+        at=/mnt/$on/$OUT/$p
+        mkdir -p "${at%/*}" && printf '%s\n' "$p" >"$at" && touch -d "$DAY" "$at"
+        printf '%s|user0/%s\n' "$(stat -c '%s|%.9Y|%.9Z' "$at")" "$p" >>"$SYNC_RECORD"
+    done
+}
+# restore [exit status]: the real command; its output is the log
+restore() {
+    (cd "$T/cwd" && exec bash "$AM" restorecopies) >"$T/out" 2>"$T/err"
+    check "it exited ${1:-0}" "${1:-0}" "$?"
+    check "it wrote nothing on stderr" "" "$(cat "$T/err")"
+    cat "$T/out" >"$MOVER_LOG"
+    check "no pid file is left" no "$([ -e /var/run/mover.pid ] && echo yes || echo no)"
+    no_part
+}
+# disk <disk> [path]...: exactly these names on it, the folder of the copies aside
+disk() {
+    local d=$1
+    shift
+    check "$d holds exactly${*:+ $*}" "$( (($#)) && printf '%s\n' "$@" | LC_ALL=C sort)" "$(tree "$d" | grep -vxF -- "$OUT")"
+}
+sent() { check "notices" "$1" "$(cat "$NOTIFY_LOG" 2>/dev/null)"; }
+
+lost "the pool is gone: each copy goes back into its share, and its record line goes"
+out_of disk1 sh/a.txt sh/d/b.txt
+mkdir -p /mnt/disk1/sh/d
+touch -d @1400000000 /mnt/disk1/sh/d
+restore
+disk disk1 sh sh/a.txt sh/d sh/d/b.txt
+content_is /mnt/disk1/sh/d/b.txt sh/d/b.txt
+check "the file has its copy's date" "$DAY" "$(date -d "@$(stat -c %.9Y /mnt/disk1/sh/a.txt)" '+%F %T.%N')"
+check "the folder keeps its date" 1400000000 "$(stat -c %Y /mnt/disk1/sh/d)"
+recorded
+log_has 'Put back "/mnt/disk1/sh/a.txt"'
+sent 'normal|2 synchronized files put back into their shares.'
+
+lost "a folder missing from the share is made as the folder it goes in"
+out_of disk1 sh/d/e/a.txt
+chown 99:100 /mnt/disk1/sh && chmod 2770 /mnt/disk1/sh
+restore
+disk disk1 sh sh/d sh/d/e sh/d/e/a.txt
+check "its owner and mode" "99:100 2770" "$(stat -c '%u:%g %a' /mnt/disk1/sh/d/e)"
+
+lost "a file the share still shows keeps its copy where it is; one deleted goes back"
+mk cache sh/a.txt
+rm /mnt/user && shown_from cache
+out_of disk1 sh/a.txt sh/b.txt
+restore
+holds cache sh sh/a.txt
+content_is /mnt/cache/sh/a.txt x
+disk disk1 "$OUT/sh" "$OUT/sh/a.txt" sh sh/b.txt
+recorded user0/sh/a.txt
+sent 'normal|1 synchronized files put back into their shares.'
+
+lost "nothing is missing from the shares"
+mk disk1 sh/a.txt
+out_of disk1 sh/a.txt
+restore
+content_is /mnt/disk1/sh/a.txt x
+sent 'normal|No synchronized file was missing from its share.'
+
+lost "of two copies of a file, on two disks, the newer goes back"
+out_of disk1 sh/a.txt
+out_of disk2 sh/a.txt
+touch -d '2024-05-07' "/mnt/disk2/$OUT/sh/a.txt"
+restore
+disk disk1 "$OUT/sh" "$OUT/sh/a.txt" sh
+disk disk2 sh sh/a.txt
+sent 'normal|1 synchronized files put back into their shares.'
+
+lost "a copy on another pool goes back there"
+: >/boot/config/pools/other.cfg
+mkdir -p "/mnt/other/$OUT/sh" && echo o >"/mnt/other/$OUT/sh/o.txt"
+printf '%s|other/sh/o.txt\n' "$(stat -c '%s|%.9Y|%.9Z' "/mnt/other/$OUT/sh/o.txt")" >"$SYNC_RECORD"
+restore
+disk other sh sh/o.txt
+recorded
+
+lost "what is on the way to a file's place stays, and so does its copy; nothing goes through a link"
+out_of disk1 sh/f/a.txt sh/l/b.txt sh/c.txt
+mk disk1 sh/f other/keep.txt
+ln -s ../other /mnt/disk1/sh/l
+restore 1
+disk disk1 "$OUT/sh" "$OUT/sh/f" "$OUT/sh/f/a.txt" "$OUT/sh/l" "$OUT/sh/l/b.txt" other other/keep.txt sh sh/c.txt sh/f sh/l
+content_is /mnt/disk1/sh/f x
+recorded user0/sh/f/a.txt user0/sh/l/b.txt
+log_has "Warning: could not put \"/mnt/disk1/$OUT/sh/f/a.txt\" back at \"/mnt/disk1/sh/f/a.txt\" (something else is in the place of its folder in the share)"
+log_has "back at \"/mnt/disk1/sh/l/b.txt\" (a link is in the place of its folder in the share)"
+sent "$(notice_text warning '1 synchronized files put back into their shares. 1 problem: 2 synchronized files could not be put back into their shares.' \
+    '• 2 synchronized files could not be put back into their shares' '' "$DETAILS")"
+
+lost "no share is made anew for the copies of one that is gone"
+out_of disk1 old/a.txt
+restore 1
+disk disk1 "$OUT/old" "$OUT/old/a.txt" sh
+log_has '(there is no share old: create it, then restore again)'
+
+lost "a link goes back as a link, and the names of a hardlinked file stay one file"
+out_of disk1 sh/a.txt
+ln "/mnt/disk1/$OUT/sh/a.txt" "/mnt/disk1/$OUT/sh/b.txt"
+ln -s nowhere "/mnt/disk1/$OUT/sh/l"
+restore
+disk disk1 sh sh/a.txt sh/b.txt sh/l
+one_file /mnt/disk1/sh/a.txt /mnt/disk1/sh/b.txt
+check "the link leads where it did" nowhere "$(readlink /mnt/disk1/sh/l)"
+
+lost "a share that is a file system of its own: its copies are copied back, a hardlinked file as one"
+apart
+out_of disk1 sh/a.txt
+ln "/mnt/disk1/$OUT/sh/a.txt" "/mnt/disk1/$OUT/sh/b.txt"
+restore
+disk disk1 sh sh/a.txt sh/b.txt
+one_file /mnt/disk1/sh/a.txt /mnt/disk1/sh/b.txt
+content_is /mnt/disk1/sh/a.txt sh/a.txt
+
+lost "a stop in the middle of such a copy leaves no part of it, and its copy where it was"
+apart
+out_of disk1 sh/a.txt
+standin cp 'kill -TERM "$(cat /var/run/mover.pid)"; echo part >"${*: -1}"; sleep 1'
+restore 143
+disk disk1 "$OUT/sh" "$OUT/sh/a.txt" sh
+content_is "/mnt/disk1/$OUT/sh/a.txt" sh/a.txt
+recorded user0/sh/a.txt
+
+lost "the log names 100 files, and as many copies that could not go back; the notice counts them all"
+mapfile -t many < <(printf 'sh/%s.txt\n' {1..101}; printf 'sh/f/%s.txt\n' {1..101})
+out_of disk1 "${many[@]}"
+mk disk1 sh/f
+restore 1
+log_count 100 'Put back "'
+log_count 100 'Warning: could not put "'
+log_has 'Also not put back: 1 more copies, not listed'
+log_has '101 synchronized files put back into their shares, 101 could not be.'
+
+lost "a soft stop ends it after the file in hand"
+out_of disk1 sh/a.txt sh/b.txt
+standin mv 'touch /var/run/moversoft.stop'
+restore
+check "one of the two is back" 1 "$(tree disk1/sh | wc -l)"
+check "one is not" 1 "$(tree "disk1/$OUT/sh" | wc -l)"
+sent "$(notice_text warning '1 synchronized files put back into their shares. 1 problem: Stopped before its end: restore again for the rest.' \
+    '• Stopped before its end: restore again for the rest' '' "$DETAILS")"
+
+lost "Test Mode changes nothing" testmode yes
+out_of disk1 sh/a.txt
+restore
+disk disk1 "$OUT/sh" "$OUT/sh/a.txt" sh
+recorded user0/sh/a.txt
+log_has 'TEST MODE: Would put back "/mnt/disk1/sh/a.txt"'
+sent 'warning|TEST MODE: 1 synchronized files would be put back into their shares.'
+
+lost "a folder of copies that cannot be read: what could be read goes back, and the rest is told"
+out_of disk1 sh/a.txt
+standin find 'case "$*" in *'"$OUT"'*) echo "find: /mnt/disk2: Input/output error" >&2; "$(PATH=${PATH#*:} command -v find)" "$@"; exit 1 ;; esac'
+restore 1
+rm "$T/bin/find" && hash -r
+disk disk1 sh sh/a.txt
+log_has 'find: /mnt/disk2: Input/output error'
+sent "$(notice_text warning '1 synchronized files put back into their shares. 1 problem: Some copies could not be read.' '• Some copies could not be read' '' "$DETAILS")"
+
+lost "with no room for the list of copies, it does not say that nothing is missing"
+out_of disk1 sh/a.txt
+standin mktemp '[ $# -gt 0 ] || { echo "mktemp: No space left on device" >&2; exit 1; }'
+restore 1
+rm "$T/bin/mktemp" && hash -r
+log_has 'mktemp: No space left on device'
+sent "$(notice_text warning '0 synchronized files put back into their shares. 1 problem: Some copies could not be read.' '• Some copies could not be read' '' "$DETAILS")"
+
+lost "the array is stopped"
+out_of disk1 sh/a.txt
+unmounted /mnt/user
+restore 5
+disk disk1 "$OUT/sh" "$OUT/sh/a.txt" sh
+sent "$(notice_text warning 'Mover Tuning did not start. 1 problem: /mnt/user is not mounted: no file was put back.' \
+    '• /mnt/user is not mounted: no file was put back' '' "$DETAILS")"
+
+lost "its settings file is missing"
+out_of disk1 sh/a.txt
+rm "$CFG"
+restore 3
+disk disk1 "$OUT/sh" "$OUT/sh/a.txt" sh
+
+lost "another run is moving files"
+out_of disk1 sh/a.txt
+bash -c 'exec -a mover sleep 60' & other=$!
+sleep 0.5
+echo "$other" >/var/run/mover.pid
+(cd "$T/cwd" && exec bash "$AM" restorecopies) >"$T/out" 2>&1
+check "it exited 1" 1 "$?"
+check "it said why" "mover: already running" "$(cat "$T/out")"
+check "the pid file is the run's" "$other" "$(cat /var/run/mover.pid)"
+kill "$other" && rm /var/run/mover.pid
+disk disk1 "$OUT/sh" "$OUT/sh/a.txt" sh
+
+# run_again: a run with pool cache there, on which files are kept and synchronized
+run_again() {
+    : >/boot/config/pools/cache.cfg
+    rm -rf /mnt/user0 && ln -s disk1 /mnt/user0
+    (cd "$T/cwd" && exec bash "$AM" start) >"$T/out" 2>"$T/err"
+    check "the run exited 0" 0 "$?"
+    cat "$T/out" >"$MOVER_LOG"
+}
+KEEP='synchronizeCache yes movingThreshold 95 freeingThreshold 95'
+
+# shellcheck disable=SC2086 # KEEP is key and value pairs
+lost "a run with a new pool of the same name then leaves what went back in the share" $KEEP
+out_of disk1 sh/a.txt sh/b.txt
+printf 'cache|1500000000.000000000||user0/sh\n' >>"$SYNC_RECORD"
+restore
+mk cache sh/new.txt
+run_again
+check "share sh on the array holds what went back" "a.txt b.txt" "$(tree disk1/sh | paste -sd' ')"
+check "the new file's copy is out of the share" "new.txt" "$(tree "disk1/$OUT/sh" | paste -sd' ')"
+
+# shellcheck disable=SC2086
+lost "the pool was only not mounted: with it back, a run takes the copies out again, all but one edited in between" $KEEP
+out_of disk1 sh/a.txt sh/b.txt
+restore
+mkdir -p /mnt/cache/sh && cp -p /mnt/disk1/sh/{a,b}.txt /mnt/cache/sh
+echo edited >/mnt/disk1/sh/b.txt
+run_again
+check "the edited one alone stays in the share" "b.txt" "$(tree disk1/sh | paste -sd' ')"
+content_is /mnt/disk1/sh/b.txt edited
+content_is /mnt/cache/sh/b.txt sh/b.txt
+log_has '1 files were not synchronized: something else is already in their place'
+check "the other is out of it" "a.txt" "$(tree "disk1/$OUT/sh" | paste -sd' ')"
+
+finish
