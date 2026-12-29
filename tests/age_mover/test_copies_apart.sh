@@ -136,6 +136,35 @@ rm /mnt/cache/sh/c.txt
 prune
 copies_are sh sh/d sh/d/a.txt sh/d/b.txt
 
+for by in sync end; do
+    out "a file renamed as its copy goes out of the share keeps that copy, as the share shows it: $by of a run"
+    mk cache sh/b.txt
+    if [ $by = sync ]; then
+        mk cache sh/a.txt
+        plan sh/a.txt sh/b.txt
+    else
+        inside sh/a.txt sh/b.txt
+        : | list
+    fi
+    apart
+    # shellcheck disable=SC2016 # the stand-in expands its own
+    standin cp '"$(PATH=${PATH#*:} command -v cp)" "$@"; [[ "${@: -2:1}" != */a.txt ]] || mv /mnt/cache/sh/a.txt /mnt/cache/sh/new.txt; exit'
+    if [ $by = sync ]; then run_moves; else prune; fi
+    share_is a.txt
+    copies_are sh sh/b.txt
+    no_part
+    log_count 1 "$STAYS"
+    log_has 'its file was deleted, moved or renamed as it was copied'
+    # a later run takes it for the share's own
+    together
+    apart
+    : | list
+    prune
+    share_is a.txt
+    copies_are sh sh/b.txt
+    together
+done
+
 for why in room fails changes old; do
     out "a copy that cannot go out stays whole in the share, no older one stays out of it, and the log says why once: $why"
     copied sh/a.txt sh/b.txt

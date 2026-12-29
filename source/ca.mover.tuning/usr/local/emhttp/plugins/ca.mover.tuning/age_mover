@@ -2773,7 +2773,8 @@ shareKeeps() {
 }
 
 # moves copy $1 to $2, whose folder is there: over what is there with -f ($3), over nothing with -n. To another file system it
-# goes under a temporary name first, so $2 never holds a part of it. False when $1 stays, with the reason in the caller's why
+# goes under a temporary name first, so $2 never holds a part of it, and only while the command from $4 on says that the share
+# does not show $1. False when $1 stays, with the reason in the caller's why
 copyMove() {
     local id dev links bytes free unit
     id=$(stat -c '%d:%i|%s|%.9Y %h' -- "$1" 2>&1) && dev=$(stat -c %d -- "${2%/*}" 2>&1) || { why=${dev:-$id}; return 1; }
@@ -2797,6 +2798,8 @@ copyMove() {
             [ -n "$why" ] || same_copy "$1" "$COPY_TMP" || why="it changed as it was copied"
         fi
     fi
+    # a large copy takes minutes, in which its file can go
+    [ -n "$why" ] || [ $# -lt 4 ] || "${@:4}" || why="its file was deleted, moved or renamed as it was copied"
     if [ -z "$why" ] && why=$(mv "${3}T" -- "$COPY_TMP" "$2" 2>&1) && ! is_there "$COPY_TMP" && why=$(rm -f -- "$1" 2>&1); then
         [ "$links" = 1 ] || COPY_LINKS[$id]=$2
         COPY_TMP=""
@@ -2807,12 +2810,13 @@ copyMove() {
     return 1
 }
 
-# takes the copy of name $1 (share/path) out of the share, to COPIES_DIR on its own disk or pool; false when there is none, or
-# when it cannot go and stays, in COPIES_STAY
+# takes the copy of name $1 (share/path) out of the share, to COPIES_DIR on its own disk or pool, while the command from $2 on
+# says that the share does not show it; false when there is none, or when it cannot go and stays, in COPIES_STAY
 copyOut() {
-    local at top why=""
+    # not at: copyHidden reads copiesLeave's
+    local from top why=""
     copyOn "${DESTINATION#/mnt/}" "$1" || return 1
-    at=$COPY_ON/$1 top=$COPY_ON/$COPIES_DIR
+    from=$COPY_ON/$1 top=$COPY_ON/$COPIES_DIR
     if [ -z "${COPIES_READY[$top]-}" ] && ! why=$(copiesReady "$top" 2>&1); then
         :
     elif COPIES_READY[$top]=1 && linkAbove "$top" "$1"; then
@@ -2822,11 +2826,11 @@ copyOut() {
         copyDrop "$1"
         if shareKeeps "${1%%/*}"; then
             :
-        elif why=$({ mkdir -p -- "$top/${1%/*}" && copyRoom "$top/$1"; } 2>&1) && copyMove "$at" "$top/$1" -f; then
+        elif why=$({ mkdir -p -- "$top/${1%/*}" && copyRoom "$top/$1"; } 2>&1) && copyMove "$from" "$top/$1" -f "${@:2}"; then
             return 0
         fi
     fi
-    COPIES_STAY[$COPY_ON]=${why%%$'\n'*}$'\n'$at
+    COPIES_STAY[$COPY_ON]=${why%%$'\n'*}$'\n'$from
     return 1
 }
 
@@ -2838,6 +2842,11 @@ copiesStayed() {
             mvlogger "Warning: the synchronized copy $(qp "${stay#*$'\n'}") stays in the share, which shows it once its file is deleted, moved or renamed (${stay%%$'\n'*}). The log names one such copy a disk or pool."
     done
     COPIES_STAY=()
+}
+
+# whether something still hides copiesLeave's copy $rel from who opens the share: its file, or what was in its way at the scan
+copyHidden() {
+    if [ -n "${inway[${at%%/*}/$rel]-}" ]; then shareHides "$rel"; else is_file "${primary[$at]}/${rel#*/}"; fi
 }
 
 # takes copiesLeave's copy $rel on $COPY_ON out of its share, in Test Mode only looks whether it would go; false, with why in
@@ -2855,7 +2864,7 @@ copyLeaves() {
             [ "${leaves[$store]}" != yes ] || return 0
         else
             folderDatesBefore "$disk/$rel"
-            if copyOut "$rel"; then
+            if copyOut "$rel" copyHidden; then
                 folderDatesAfter
                 return 0
             fi
@@ -2888,7 +2897,7 @@ copiesLeave() {
         at=${entry%%$'\t'*} entry=${entry#*$'\t'}
         share=${at#*/} rel=${at#*/}/${entry#*$'\t'} DESTINATION=/mnt/${at%%/*}
         # what was over it at the scan may be gone since: one the share shows stays in it, for a later run to look at again
-        if [ -n "${inway[${at%%/*}/$rel]-}" ]; then shareHides "$rel"; else is_file "${primary[$at]}/${rel#*/}"; fi || continue
+        copyHidden || continue
         copyOn "${at%%/*}" "$rel" || continue
         if ! copyLeaves; then
             [ -n "${inway[${at%%/*}/$rel]-}" ] || continue
@@ -2922,7 +2931,7 @@ copiesOut() {
     for rel in "${!COPIES_OUT[@]}"; do
         if [[ "$ACTION" == "move "* ]] && ! is_there "$SOURCE/$rel"; then
             ! is_there "$DESTINATION/$rel" || is_there "/mnt/$PRIMARYSTORAGENAME/$rel" || copyDrop "$rel"
-        elif [[ "$ACTION" == *" from primary" ]] && copyOut "$rel"; then
+        elif [[ "$ACTION" == *" from primary" ]] && copyOut "$rel" is_there "$SOURCE/$rel"; then
             folderDatesNoteAt "$COPY_ON" "$rel"
         fi
     done
