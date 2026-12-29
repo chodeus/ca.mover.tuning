@@ -2792,7 +2792,8 @@ copiesLeave() {
     for entry; do
         ! softStopAsked || break
         rel=$share/${entry#*$'\t'}
-        copyOn "${DESTINATION#/mnt/}" "$rel" && syncRecordCopyIs "$COPY_ON/$rel" "${entry%%$'\t'*}" "$COPY_ON" || continue
+        copyOn "${DESTINATION#/mnt/}" "$rel" || continue
+        syncRecordCopyIs "$COPY_ON/$rel" "${entry%%$'\t'*}" "$COPY_ON" || continue
         found=$((found + 1))
         [ "$TESTMODE" != yes ] || continue
         [ "$found" != 1 ] || mvlogger "[$share] taking the synchronized copies that ${DESTINATION#/mnt/} still holds in the share out of it, to $COPIES_DIR on their disk or pool"
