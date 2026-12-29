@@ -2927,7 +2927,7 @@ copiesLeave() {
     done
 }
 
-# removes the copies of name $1 (share/path) in COPIES_DIR that a newer one or its moved file replaces
+# removes the copies of name $1 (share/path) in COPIES_DIR: a newer one or its moved file replaces them, or its file is gone
 copyDrop() {
     local top
     copyStores "${DESTINATION#/mnt/}"
