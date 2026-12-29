@@ -370,6 +370,7 @@ run_again
 log_lacks 'edited since it was restored'
 content_is "/mnt/disk1/$OUT/sh/a.txt" later more
 
+# shellcheck disable=SC2086
 lost "a stop right after a copy is back leaves it noted as restored" $KEEP
 out_of disk1 sh/a.txt
 # shellcheck disable=SC2016

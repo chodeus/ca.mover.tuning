@@ -2548,8 +2548,7 @@ syncRecordHolds() {
 }
 
 # fills processTheMoves' RECORD_LINES, each record line by its key, at the run's first lookup: a run merges its changes only
-# at its end, and stops lookups (SYNC_RECORD_OK) when it removes the record. A file restoreCopies put back is, unchanged, still
-# the sync's copy: its line stands for the one its own key lacks
+# at its end, and stops lookups (SYNC_RECORD_OK) when it removes the record
 syncRecordIndex() {
     local line key own
     RECORD_INDEXED=1
@@ -2558,6 +2557,7 @@ syncRecordIndex() {
         [[ "$line" =~ $SYNC_RECORD_KEY(.+)$ ]] && [ -z "${VIEW_DROPPED[${BASH_REMATCH[2]}]-}" ] || continue
         key=${BASH_REMATCH[2]} own=${BASH_REMATCH[2]#"$RESTORED_KEY"}
         RECORD_LINES[$key]=$line
+        # a file restoreCopies put back is, unchanged, still the sync's copy: its line stands for the one its own key lacks
         [ "$own" = "$key" ] || [ -n "${RECORD_LINES[$own]-}" ] || RECORD_LINES[$own]=${line%"$key"}$own
     done 2>/dev/null <"$SYNC_RECORD"
 }
@@ -4111,7 +4111,8 @@ restoredReplaced() {
     [ -n "$RECORD_INDEXED" ] || syncRecordIndex
     for rel; do
         key=$RESTORED_KEY${DESTINATION#/mnt/}/$rel
-        [ -n "${RECORD_LINES[$key]-}" ] && ! unraidMoveLeaves "$rel" || continue
+        [ -n "${RECORD_LINES[$key]-}" ] || continue
+        ! unraidMoveLeaves "$rel" || continue
         RECORD_LINES[$key]=""
         [ "$TESTMODE" = yes ] || [ "$SYNC_RECORD_OK" != yes ] || syncRecordChange "-$key"
     done
