@@ -121,9 +121,9 @@ If an error occurs while copying a file, the partial file, if present, is delete
 
 When a synchronized file is deleted or renamed on Primary, a later run removes its copy from `.mover_tuning_copies` (**Remove stale copies on Secondary**). The folders on Secondary that this leaves empty go too, all but the share's own.
 
-A run never removes a copy the share shows, as one an older version left there. While its file is on Primary, the run takes the copy out of the share. Otherwise it leaves the copy as the share's file, and a notice counts these: the log names at most 100 of them a run, and later runs name the rest. Delete those of files you deleted or renamed.
+A run never removes a copy the share shows, as one an older version left there. While its file is on Primary, the run takes the copy out of the share. Otherwise it leaves the copy as the share's file: the log names at most 100 of these a run, and later runs name the rest. A notice counts those that did not change since their sync: delete those of files you deleted or renamed. One that changed may be a new file you saved at that name.
 
-When the share shows a folder at the file's name instead, the copy is in the way of that folder's files on Secondary: a run takes it out of the share, and a later run removes it. One that cannot be taken out, as one changed since its sync, stays, and the log and a notice of each run say so until it is gone.
+When the share shows something else in the copy's place (a folder at its file's name, or a file or link where its folder was), the copy is in the way of that on Secondary: a run takes it out of the share, and a later run removes it. One that cannot be taken out, as one changed since its sync, stays, and the log and a notice of each run say so until it is gone.
 
 These copies are kept too:
 
@@ -137,7 +137,7 @@ For the second, third and fourth, the log and a notice say so. For the fourth, s
 
 **Run once** goes back to **Yes** after the run, even one that skipped some shares: set it again for those. Test Mode, a fatal error or a stop before the copies are removed leaves it set, as does a run that cannot read the sync record, cannot update it before it has gone through the copies, or cannot remove its copy on the flash drive. If the setting cannot be written back, it stays set and the log says so.
 
-With **No**, no copy is removed. When Mover Tuning logs its actions, the log names the copies kept (at most 100 names a run, then how many more), with no notice. A copy whose file cannot be checked, or a share with none of its synchronized files left on Primary, still gets the warning and notice it gets with **Yes**.
+With **No**, no copy is removed. When Mover Tuning logs its actions, the log names the copies kept (at most 100 names a run, then how many more), with no notice. A copy whose file cannot be checked, one that cannot be taken out of the way of what took its place, or a share with none of its synchronized files left on Primary, still gets the warning and notice it gets with **Yes**.
 
 Copies made before Mover Tuning kept a sync record are in no record, so they stay in the share, and no run removes them. Once after the update, for the cache:yes shares that synchronized before, a run lists in `/boot/ca.mover.tuning/old-copies.txt` each non-empty file on Secondary with no file at its name on a pool but the size and modification time of a file of its share at another name there, as the copy of a renamed file has; a share whose storage is not mounted then is looked at by a later run. A warning notice says how many, when **Notify** sends warnings. It removes none: check each pair and delete the old copies yourself. A pool file paired with more than one listed file is marked on each of their lines: compare each with it before deleting. It looks for renamed files: a copy of a file deleted since is listed only when another file of its share has the same size and modification time.
 

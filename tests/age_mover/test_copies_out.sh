@@ -402,6 +402,53 @@ copies_are sh sh/keep.txt
 recorded user0/sh/keep.txt
 counter STALESHOWN 1
 
+for what in file link; do
+    out "a copy an older version left in a folder whose name a $what has now goes out of the share, then away, and the $what is synchronized"
+    inside sh/keep.txt sh/d/a.txt
+    rm -r /mnt/cache/sh/d
+    if [ $what = file ]; then mk cache sh/d; else ln -s nowhere /mnt/cache/sh/d; fi
+    shown_from cache
+    : | list
+    prune
+    copies_are sh sh/d sh/d/a.txt sh/keep.txt
+    counter STALESHOWN 0
+    log_lacks 'the share shows this copy'
+    : | list
+    prune
+    share_is
+    copies_are sh sh/keep.txt
+    counter STALEREMOVED 1
+    plan sh/d
+    run_moves
+    copies_are sh sh/d sh/keep.txt
+    recorded user0/sh/d user0/sh/keep.txt
+done
+
+for what in file folder; do
+    out "a copy the share shows since the $what over it went while the run took other copies out stays in the share"
+    inside sh/a.txt sh/b sh/keep.txt
+    if [ $what = file ]; then
+        hook="$(command -v mv) /mnt/cache/sh/b /mnt/cache/sh/c"
+    else
+        rm /mnt/cache/sh/b && mk cache sh/b/in.txt
+        hook='rm -r /mnt/cache/sh/b'
+    fi
+    shown_from cache
+    standin mv "case \"\$*\" in *'/$OUT/sh/a.txt') $hook ;; esac"
+    : | list
+    prune
+    rm -f "$T/bin/mv" /mnt/cache/sh/c
+    hash -r
+    share_is b
+    recorded user0/sh/a.txt user0/sh/b user0/sh/keep.txt
+    rm /mnt/user && shown_from user0
+    : | list
+    prune
+    share_is b
+    copies_are sh sh/a.txt sh/keep.txt
+    counter STALESHOWN 1
+done
+
 for why in link dataset changed unread; do
     out "a copy that cannot go out of the share, in the way of a folder that took its file's name, is named and counted by each run: $why"
     inside sh/keep.txt sh/a sh/b
@@ -436,7 +483,7 @@ for why in link dataset changed unread; do
         recorded user0/sh/a user0/sh/b user0/sh/keep.txt
         counter STALENOTREMOVED 1
         counter STALESHOWN 0
-        log_count 1 "Warning: kept \"/mnt/disk1/sh/a\" in the share, in the way of the files of the folder that has its file's name now: $said"
+        log_count 1 "Warning: kept \"/mnt/disk1/sh/a\" in the share, in the way of what the share shows in its place: $said"
     done
     share_is "${in_share[@]}"
     rm -f "$T/bin/stat"

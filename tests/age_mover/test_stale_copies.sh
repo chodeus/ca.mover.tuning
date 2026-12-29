@@ -153,7 +153,7 @@ cp -p "$T/back.txt" /mnt/user0/sh/back.txt
 prune
 array_is sh sh/back.txt sh/keep.txt sh/odd.txt
 recorded user0/sh/keep.txt
-counter STALESHOWN 2
+counter STALESHOWN 1
 log_count 1 'in the share as its file from now on'
 log_has 'Kept "/mnt/user0/sh/back.txt", though its file is gone from "/mnt/cache/sh": it changed since its sync or was put there after it, or a link leads to it'
 check "the odd ctime ran nothing" no "$([ -e "$T/ran" ] && echo yes || echo no)"
@@ -170,7 +170,7 @@ mkdir -p /mnt/disk1-old/sh && printf 'x\n' >/mnt/disk1-old/sh/old.txt
 PATH=$T/fusestat:$PATH prune
 array_is sh sh/back.txt sh/keep.txt sh/old.txt
 recorded user0/sh/keep.txt
-counter STALESHOWN 2
+counter STALESHOWN 1
 log_count 1 'in the share as its file from now on'
 log_has 'Kept "/mnt/user0/sh/back.txt", though its file is gone from "/mnt/cache/sh"'
 rm -rf /mnt/disk1-old
@@ -846,24 +846,27 @@ mkdir -p /mnt/user0/sh/s
 for n in $(seq 151 2 252); do echo y >"/mnt/user0/sh/s/$n"; done
 : | list
 LOGLEVEL=0 prune
-counter STALESHOWN 102
+counter STALESHOWN 51
 check "a run that logs nothing leaves every copy in the share recorded" 102 "$(grep -c '|user0/sh/s/' "$SYNC_RECORD")"
 STALESHOWN=0 LOGLEVEL=1
 prune
 counter STALEREMOVED 1
 counter STALENOTREMOVED 0
-counter STALESHOWN 102
+# not those changed: one may be a new file of the user's at that name
+counter STALESHOWN 51
 check "every copy in the share stays" 102 "$(find /mnt/user0/sh/s -type f | wc -l)"
 copies_are
 recorded user0/sh/keep.txt user0/sh/s/251 user0/sh/s/252
 log_count 50 'in the share as its file from now on'
 log_count 50 'it changed since its sync or was put there after it'
+log_has '2 more copies in the shares of files gone from the primary storage are not named: later runs name them'
 # Log Mover Tuning plugin actions set to File Only
 # shellcheck disable=SC2034 # read by syncRecordPrune
 STALESHOWN=0 LOGLEVEL=2
 prune
 recorded user0/sh/keep.txt
-counter STALESHOWN 2
+counter STALESHOWN 1
+log_lacks 'are not named'
 log_has 'Kept "/mnt/user0/sh/s/251", though its file is gone'
 log_has 'Left "/mnt/user0/sh/s/252" in the share as its file from now on'
 
@@ -939,7 +942,7 @@ array_is sh sh/changed.txt sh/keep.txt sh/shown.txt
 copies_are sh sh/a.txt sh/b sh/b/c.txt
 recorded user0/sh/a.txt user0/sh/b/c.txt user0/sh/keep.txt
 counter STALEKEPT 2
-counter STALESHOWN 2
+counter STALESHOWN 1
 log_count 1 'in the share as its file from now on'
 counter STALEREMOVED 0
 counter STALENOTREMOVED 0

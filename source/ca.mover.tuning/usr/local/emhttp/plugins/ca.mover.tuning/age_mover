@@ -2815,6 +2815,16 @@ copyLeaves() {
     return 1
 }
 
+# whether the share shows something else than its copy at $1 (share/path): a folder there, or a file or link above it
+shareHides() {
+    local at=$1
+    [ -L "/mnt/user/$at" ] || [ ! -d "/mnt/user/$at" ] || return 0
+    while at=${at%/*} && [[ "$at" == */* ]]; do
+        ! is_file "/mnt/user/$at" || return 0
+    done
+    return 1
+}
+
 # takes the copies an older version or a killed run left in the shares out of them, until a soft stop: those of record lines
 # $@ ("secondary/share<tab>fields<tab>path") that are still the sync's
 copiesLeave() {
@@ -2826,11 +2836,13 @@ copiesLeave() {
         ! softStopAsked || break
         at=${entry%%$'\t'*} entry=${entry#*$'\t'}
         share=${at#*/} rel=${at#*/}/${entry#*$'\t'} DESTINATION=/mnt/${at%%/*}
+        # what was over it at the scan may be gone since: one the share shows stays in it, for a later run to look at again
+        if [ -n "${inway[${at%%/*}/$rel]-}" ]; then shareHides "$rel"; else is_file "${primary[$at]}/${rel#*/}"; fi || continue
         copyOn "${at%%/*}" "$rel" || continue
         if ! copyLeaves; then
             [ -n "${inway[${at%%/*}/$rel]-}" ] || continue
             STALENOTREMOVED=$((STALENOTREMOVED + 1))
-            mvlogger "Warning: kept $(qp "$COPY_ON/$rel") in the share, in the way of the files of the folder that has its file's name now: $said"
+            mvlogger "Warning: kept $(qp "$COPY_ON/$rel") in the share, in the way of what the share shows in its place: $said"
             continue
         fi
         found[$at]=$((${found[$at]-0} + 1))
@@ -2965,11 +2977,12 @@ staleGone() {
 # copies no later run needs. PRUNE_ORIGINS=yes: only those of copies synchronized from another folder of the share
 syncRecordPrune() {
     local pool secondary share from root entries left kept born was other entry path target n said store
-    local mounted at x zfs_pools unread base back rc
+    local mounted at x zfs_pools unread base back rc named=0 unnamed=0
     local shares=$PRUNE_SHARES datasets="" listed="" zfs_failed=""
     local -a stale shows gone stores hidden shown moved pools inside=()
-    # inway: "secondary/share/path" of each copy in inside whose file's name a folder has now
-    local -A origin=() roots=() inway=()
+    # for copiesLeave: primary, each secondary/share's folder on its primary, and inway, "secondary/share/path" of each copy
+    # in inside that the share does not show, with its file gone
+    local -A origin=() roots=() primary=() inway=()
     mapfile -t pools < <(poolNames)
     [ -s "$SYNC_RECORD" ] || shares=""
     # a share's own line, keyed secondary/share: the pool and birth time of the folder its copies were synchronized from
@@ -2980,6 +2993,7 @@ syncRecordPrune() {
         [ -n "$share" ] || continue
         from=/mnt/$pool/$share root=/mnt/$secondary/$share entries=0 left=0 kept=0 other="" back=yes
         stale=() shows=() gone=() stores=() hidden=() shown=() moved=() roots=() zfs_pools="" unread=""
+        primary[$secondary/$share]=$from
         # a secondary not mounted: the keys of its stale copies wait for it
         [ -d "$root" ] || continue
         # the share's folders on its other pools, and on the array when the secondary is a pool: a file there is not stale.
@@ -3067,8 +3081,8 @@ syncRecordPrune() {
             done
             if copyOn "$secondary" "$share/$path" "$COPIES_DIR"; then stale+=("$path")
             elif ! is_file "$root/$path"; then gone+=("$path")
-            # the share shows the folder in its place, not the copy: that goes out of the share, for a later run to remove
-            elif [ ! -L "/mnt/user/$share/$path" ] && [ -d "/mnt/user/$share/$path" ]; then
+            # in the way of what the share shows in its place: out of the share, for a later run to remove
+            elif shareHides "$share/$path"; then
                 inside+=("$secondary/$share"$'\t'"$entry"$'\t'"$path") inway[$secondary/$share/$path]=1
             else shows+=("$entry"$'\t'"$path"); fi
         done < <(for at in "${!TEST_SYNCED[@]}"; do [ -z "${TEST_SYNCED[$at]}" ] || printf '%s\n' "$at"; done |
@@ -3165,9 +3179,14 @@ syncRecordPrune() {
                 STALENOTREMOVED=$((STALENOTREMOVED + 1))
                 continue
             fi
-            STALESHOWN=$((STALESHOWN + 1))
+            # the notice asks to delete these: not one changed since, which may be the user's new file
+            [ "$rc" = 1 ] || STALESHOWN=$((STALESHOWN + 1))
             # one not named keeps its key, for a later run to name it
-            [ "$LOGLEVEL" != 0 ] && [ "$STALESHOWN" -le "$DIFFER_LIST_MAX" ] || continue
+            if [ "$LOGLEVEL" = 0 ] || [ "$named" -ge "$DIFFER_LIST_MAX" ]; then
+                unnamed=$((unnamed + 1))
+                continue
+            fi
+            named=$((named + 1))
             if [ "$rc" = 1 ]; then
                 mvlogger "Kept $(qp "$target"), though its file is gone from $(qp "$from"): it changed since its sync or was put there after it, or a link leads to it"
             else
@@ -3176,9 +3195,11 @@ syncRecordPrune() {
             [ "$TESTMODE" = yes ] || ! syncRecordPruneUnsave || syncRecordChange "-$secondary/$share/$path" || return
         done
     done <<<"$shares"
+    [ "$unnamed" = 0 ] ||
+        mvlogger "$unnamed more copies in the shares of files gone from the primary storage are not named: later runs name them"
     # a prune that ran to its end uses up Run once; one stopped, or kept from removing by the flash copy, leaves it set
     [ -n "${PRUNE_ORIGINS-}" ] || [ "$REMOVESTALECOPIES" != run-once ] || [ -n "$PRUNE_STUCK" ] || RUN_ONCE_READ+="$MOVERTUNINGCFGFILE|removeStaleCopies"$'\n'
-    # after every removal, which a stop here does not undo: a file's old copy is in the way of those of a folder that took its name
+    # after every removal, which a stop here does not undo: an old copy is in the way of what took its file's place
     [ -n "${PRUNE_ORIGINS-}" ] || copiesLeave "${inside[@]}"
 }
 
