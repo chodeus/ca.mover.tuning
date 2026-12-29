@@ -101,6 +101,27 @@ content_is /mnt/user0/sh/a.txt theirs
 copies_are sh sh/keep.txt
 recorded user0/sh/keep.txt
 
+for how in sync move gone; do
+    out "a link whose copy is out of the share became a folder: nothing goes through that copy to where the link led ($how)"
+    copied sh/keep.txt
+    mkdir -p /mnt/other/theirs /mnt/cache/sh && printf 'theirs\n' >/mnt/other/theirs/own.txt
+    # its line first, so the clean-up meets it before the link's
+    [ $how != gone ] || { mk user0 sh/l/own.txt && line_of sh/l/own.txt >>"$SYNC_RECORD" && rm -r /mnt/user0/sh/l; }
+    ln -s /mnt/other/theirs /mnt/cache/sh/l && copy_of sh/l && line_of sh/l >>"$SYNC_RECORD" && take_out sh/l
+    rm /mnt/cache/sh/l && mk cache sh/l/own.txt
+    [ $how != gone ] || rm /mnt/cache/sh/l/own.txt
+    case $how in sync) row 'sync unrecorded from primary' f sh/l/own.txt ;; move) row 'move from primary' f sh/l/own.txt ;; esac | list
+    prune
+    content_is /mnt/other/theirs/own.txt theirs
+    holds other theirs theirs/own.txt
+    case $how in
+    # the clean-up removes the link's copy, so own.txt's goes out at the run's end
+    sync) copies_are sh sh/keep.txt sh/l sh/l/own.txt && share_is l && log_lacks "stays in the share" ;;
+    move) copies_are sh sh/keep.txt && share_is l l/own.txt ;;
+    gone) copies_are sh sh/keep.txt && share_is ;;
+    esac
+done
+
 for tool in rsync move; do
     out "a due file moves over its copy and leaves none out of the share: tool $tool" movefilesTool $tool
     copied sh/d/a.txt

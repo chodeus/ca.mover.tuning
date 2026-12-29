@@ -2663,11 +2663,7 @@ saveRecord() {
 # 0 while $1's size and date are still those of $2, the copy a sync recorded, its birth time, when known, is not after
 # that sync, and no link below storage $3 leads to it; 2, with stat's error in the caller's said, when stat cannot read it
 syncRecordCopyIs() {
-    local dir=${1%/*}
-    while [[ "$dir" == "$3"/* ]]; do
-        [ ! -L "$dir" ] || return 1
-        dir=${dir%/*}
-    done
+    ! linkAbove "$3" "${1#"$3/"}" || return 1
     # not its ctime: removing another name of a hardlinked copy, chmod or a hash tool's xattr changes it
     said=$(LC_ALL=C stat -c '%s|%.9Y' -- "$1" 2>&1) || return 2
     [ "$said" = "${2%|*}" ] || return 1
@@ -2720,11 +2716,24 @@ copyStores() {
     [ "$1" != user0 ] || COPY_STORES=(/mnt/disk[0-9] /mnt/disk[1-9][0-9])
 }
 
+# whether a folder that leads from $1 to name $2 is a link: what is there is not below $1
+linkAbove() {
+    local rel=$2
+    while [[ "$rel" == */* ]]; do
+        rel=${rel%/*}
+        [ ! -L "$1/$rel" ] || return 0
+    done
+    return 1
+}
+
 # sets COPY_ON to the storage with name $2 (share/path), in its folder $3 when given, on secondary storage $1: that one, or
 # for the array the first disk with it, which the share shows; false when there is none
 copyOn() {
     copyStores "$1"
-    for COPY_ON in "${COPY_STORES[@]}"; do ! is_there "$COPY_ON/${3:+$3/}$2" || return 0; done
+    for COPY_ON in "${COPY_STORES[@]}"; do
+        # the copy of a link that became a folder leads anywhere: a file through it is no copy
+        ! is_there "$COPY_ON/${3:+$3/}$2" || linkAbove "$COPY_ON${3:+/$3}" "$2" || return 0
+    done
     COPY_ON=""
     return 1
 }
@@ -2748,6 +2757,8 @@ copyOut() {
     elif [ "${dev%%$'\n'*}" != "${dev##*$'\n'}" ]; then
         # mv would copy the file and remove this one
         why="the share is a file system of its own there"
+    elif linkAbove "$top" "$1"; then
+        why="the copy of a link is in the place of its folder in $(qp "$top")"
     elif why=$(mkdir -p -- "$top/${1%/*}" 2>&1 && mv -fT -- "$at" "$top/$1" 2>&1); then
         folderDatesNoteAt "$COPY_ON" "$1"
         copyDrop "$1" "$COPY_ON"
@@ -2795,10 +2806,10 @@ copiesLeave() {
 
 # removes the copies of name $1 (share/path) in COPIES_DIR that a newer one, on storage $2, or its moved file replaces
 copyDrop() {
-    local store
+    local top
     copyStores "${DESTINATION#/mnt/}"
-    for store in "${COPY_STORES[@]}"; do
-        [ "$store" = "${2-}" ] || ! is_file "$store/$COPIES_DIR/$1" || logged rm -f -- "$store/$COPIES_DIR/$1"
+    for top in "${COPY_STORES[@]/%//$COPIES_DIR}"; do
+        [ "$top" = "${2-}/$COPIES_DIR" ] || ! is_file "$top/$1" || linkAbove "$top" "$1" || logged rm -f -- "$top/$1"
     done
 }
 
