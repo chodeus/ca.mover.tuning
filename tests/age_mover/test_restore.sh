@@ -413,6 +413,141 @@ restore
 rm "$T/bin/mkdir" && hash -r
 check "its owner and mode" "99:100 2770" "$(stat -c '%u:%g %a' /mnt/disk1/sh/d)"
 
+# started [exit status] [apart]: a run as the shares are, its log in MOVER_LOG and its notices in NOTIFY_LOG; apart: no array
+started() {
+    rm -rf "$NOTIFY_LOG" /mnt/user0
+    [ "${2-}" = apart ] || ln -s disk1 /mnt/user0
+    (cd "$T/cwd" && exec bash "$AM" start) >"$T/out" 2>"$T/err"
+    check "the run exited ${1:-0}" "${1:-0}" "$?"
+    cat "$T/out" >"$MOVER_LOG"
+}
+# missing <shares>, or none: what a run says of the shares with synchronized files missing, in its log and its notice
+missing() {
+    local line="Synchronized files missing from $1: if their pool is lost, use Restore in the Mover Tuning settings"
+    if [ "$1" = none ]; then
+        log_lacks 'synchronized files are missing from'
+        check "no notice of it" "" "$(grep -F 'files missing from' "$NOTIFY_LOG")"
+    else
+        log_count 1 "Warning: synchronized files are missing from $1. If their pool is only not mounted, mount it."
+        check "one line of its notice" 1 "$(grep -cF -- "• $line" "$NOTIFY_LOG")"
+    fi
+}
+
+for how in "removed from the server" "not mounted" "new and empty"; do
+    # shellcheck disable=SC2086
+    lost "a run with the pool $how names the share whose synchronized files are missing" $KEEP
+    out_of disk1 sh/a.txt sh/b.txt
+    [ "$how" = "removed from the server" ] || : >/boot/config/pools/cache.cfg
+    case $how in
+    "not mounted") unmounted /mnt/cache ;;
+    "new and empty") mkdir /mnt/cache ;;
+    esac
+    started
+    missing sh
+    check "the copies stay" "a.txt b.txt" "$(tree "disk1/$OUT/sh" | paste -sd' ')"
+    CASE="$CASE; once they are restored, it says nothing of it"
+    restore
+    started
+    missing none
+done
+
+# shellcheck disable=SC2086
+lost "a run with a new pool that has another file of the share puts the synchronized files back itself, and calls none missing" $KEEP
+out_of disk1 sh/a.txt
+: >/boot/config/pools/cache.cfg
+mk cache sh/new.txt
+started
+missing none
+content_is /mnt/disk1/sh/a.txt sh/a.txt
+
+# shellcheck disable=SC2086
+lost "two shares miss files: one line names both, and not the one whose files the shares show" $KEEP
+for name in a\ b shown; do cp /boot/config/shares/sh.cfg "/boot/config/shares/$name.cfg" && mkdir -p "/mnt/disk1/$name"; done
+out_of disk1 "a b/a.txt" sh/a.txt shown/a.txt
+mk disk1 shown/a.txt
+started
+missing "a b, sh"
+
+lost "a server whose one pool is gone does not start a run, and names the share"
+out_of disk1 sh/a.txt
+printf '%s\n' 'shareCacheEnabled="no"' >/boot/config/share.cfg
+started 4
+missing sh
+
+lost "a server without an array and with one of its two pools gone does not start a run, and names the share"
+: >/boot/config/pools/other.cfg
+out_of other sh/a.txt
+rm /mnt/user && shown_from other
+unmounted /mnt/user0
+started 5 apart
+missing sh
+
+# shellcheck disable=SC2086
+lost "the array's shares are not mounted: no file is called missing" $KEEP
+out_of disk1 sh/a.txt
+unmounted /mnt/user
+started
+missing none
+
+# shellcheck disable=SC2086
+lost "a run that finds the share's folder on its pool with none of its synchronized files names the share" $KEEP
+: >/boot/config/pools/cache.cfg
+mk cache sh/a.txt sh/b.txt
+rm /mnt/user && shown_from cache
+started
+check "both copies are out of the share" "a.txt b.txt" "$(tree "disk1/$OUT/sh" | paste -sd' ')"
+rm /mnt/cache/sh/{a,b}.txt
+started
+log_has '[sh] none of the files recorded as synchronized is left'
+missing sh
+
+NAME="a file deleted on a pool that is there is not called missing"
+# shellcheck disable=SC2086
+back $KEEP
+started
+rm /mnt/user && ln -s cache /mnt/user
+rm /mnt/cache/sh/a.txt
+started
+missing none
+
+# the page's Restore button: the real endpoint, with the plugin at Unraid's path
+PHP=${MT_PHP:-$(command -v php)}
+INSTALLED=/usr/local/emhttp/plugins/ca.mover.tuning
+trap 'rm -rf "$INSTALLED"' EXIT
+rm -rf "$INSTALLED" && mkdir -p "${INSTALLED%/*}" && ln -s "$(cd "$PLUGIN" && pwd)" "$INSTALLED" || exit 2
+# pressed <request method> <status>: the endpoint answers with that status and no text; then the run it started, if any, ends
+pressed() {
+    # shellcheck disable=SC2016 # php expands its own variables
+    check "a $1 is answered with $2" "$2" "$(METHOD=$1 FILE=$INSTALLED/restoreCopies.php "$PHP" -r '$_SERVER["REQUEST_METHOD"] = getenv("METHOD");
+        register_shutdown_function(function () { echo http_response_code() ?: 200; }); require getenv("FILE");' 2>&1)"
+    local i
+    for ((i = 0; i < 100; i++)); do
+        ! pgrep -f 'age_mover restorecopies' >/dev/null || { sleep 0.1; continue; }
+        break
+    done
+}
+lost "the Restore button puts a missing file back"
+out_of disk1 sh/a.txt
+pressed POST 200
+content_is /mnt/disk1/sh/a.txt sh/a.txt
+sent "$(notice_text normal '1 synchronized files put back into their shares.')"
+check "the mover log names it" 1 "$(cat "$T"/logs/ca.mover.tuning/Mover_tuning_*.log 2>/dev/null | grep -cF 'Put back "/mnt/disk1/sh/a.txt"')"
+
+lost "a link to it does nothing"
+out_of disk1 sh/a.txt
+pressed GET 405
+check "the file stays missing" no "$([ -e /mnt/disk1/sh/a.txt ] && echo yes || echo no)"
+
+lost "while a move runs, the button starts nothing"
+out_of disk1 sh/a.txt
+(exec -a /usr/local/sbin/mover sleep 30) &
+echo $! >/var/run/mover.pid
+pressed POST 409
+check "the file stays missing" no "$([ -e /mnt/disk1/sh/a.txt ] && echo yes || echo no)"
+sent ""
+kill $! && wait $! 2>/dev/null
+rm -f /var/run/mover.pid
+
 rm -rf "${ROOTS[@]}" /mnt/user /boot/config /boot/ca.mover.tuning /var/local/emhttp /usr/local/emhttp/state /etc/unraid-version \
     "${SYNC_RECORD%/*}"
 finish
