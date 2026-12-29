@@ -145,6 +145,7 @@ SECONDARYCONFLICTFILES=0
 STALEREMOVED=0
 STALENOTREMOVED=0
 STALEKEPT=0
+STALESHOWN=0
 DIFFERNAMES=0
 LINKEDFILES=0
 REPLACEDFILES=0
@@ -2772,7 +2773,7 @@ copiesStayed() {
     local stay
     for stay in "${COPIES_STAY[@]}"; do
         ! is_there "${stay#*$'\n'}" ||
-            mvlogger "Warning: the synchronized copy $(qp "${stay#*$'\n'}") stays in the share, which shows it once its file is deleted, moved or renamed, until a later run removes it (${stay%%$'\n'*}). The log names one such copy a disk or pool."
+            mvlogger "Warning: the synchronized copy $(qp "${stay#*$'\n'}") stays in the share, which shows it once its file is deleted, moved or renamed (${stay%%$'\n'*}). The log names one such copy a disk or pool."
     done
     COPIES_STAY=()
 }
@@ -2902,14 +2903,28 @@ syncRecordPaths() {
         index(k, P) == 1 { print substr($0, 1, length($0) - length(k) - 1) "\t" substr(k, length(P) + 1) }' "$SYNC_RECORD"
 }
 
-# removes the copy on the secondary storage of each recorded file gone from the primary storage of a share in PRUNE_SHARES,
-# and from its other pools, while the copy is the one its sync made; drops the keys of copies removed, gone or changed,
-# and of those synchronized from another folder of the share, whose copies it keeps. PRUNE_ORIGINS=yes: only the latter
+# whether syncRecordPrune's file $path is still gone from its share's pools, right before its copy $1 is acted on; a file that
+# cannot be checked is logged and counted
+staleGone() {
+    syncRecordGone "$path" "$from" "${stores[@]}"
+    case $? in
+    0) return ;;
+    2)
+        mvlogger "Warning: kept $(qp "$1"), as its file cannot be checked: $said"
+        STALENOTREMOVED=$((STALENOTREMOVED + 1))
+        ;;
+    esac
+    return 1
+}
+
+# removes the copy in COPIES_DIR of each recorded file gone from the primary storage of a share in PRUNE_SHARES, and from its
+# other pools; drops the keys of copies removed, gone, or in the share with their file gone, and of those synchronized from
+# another folder of the share, whose copies it keeps. PRUNE_ORIGINS=yes: only the latter
 syncRecordPrune() {
     local pool secondary share from root entries left kept born was other entry path target n said store
-    local mounted at x zfs_pools unread base out back
+    local mounted at x zfs_pools unread base back
     local shares=$PRUNE_SHARES datasets="" listed="" zfs_failed=""
-    local -a stale gone stores hidden shown moved pools inside
+    local -a stale shows gone stores hidden shown moved pools inside
     local -A origin=() roots=()
     mapfile -t pools < <(poolNames)
     [ -s "$SYNC_RECORD" ] || shares=""
@@ -2919,8 +2934,8 @@ syncRecordPrune() {
         k ~ /^[^\/]+\/[^\/]+$/ { split($0, f, "|"); print k "\t" f[1] "|" f[2] }' "$SYNC_RECORD")
     while IFS='|' read -r pool secondary share; do
         [ -n "$share" ] || continue
-        from=/mnt/$pool/$share root=/mnt/$secondary/$share entries=0 left=0 kept=0 other="" out=0 back=yes
-        stale=() gone=() stores=() hidden=() shown=() moved=() inside=() roots=() zfs_pools="" unread=""
+        from=/mnt/$pool/$share root=/mnt/$secondary/$share entries=0 left=0 kept=0 other="" back=yes
+        stale=() shows=() gone=() stores=() hidden=() shown=() moved=() inside=() roots=() zfs_pools="" unread=""
         # a secondary not mounted: the keys of its stale copies wait for it
         [ -d "$root" ] || continue
         # the share's folders on its other pools, and on the array when the secondary is a pool: a file there is not stale.
@@ -3006,10 +3021,11 @@ syncRecordPrune() {
             for store in "${stores[@]}"; do
                 if is_file "$store/$path"; then continue 2; fi
             done
-            if copyOn "$secondary" "$share/$path" "$COPIES_DIR"; then
-                out=$((out + 1))
-                stale+=("$entry"$'\t'"$path")
-            elif is_file "$root/$path"; then stale+=("$entry"$'\t'"$path"); else gone+=("$path"); fi
+            if copyOn "$secondary" "$share/$path" "$COPIES_DIR"; then stale+=("$path")
+            elif ! is_file "$root/$path"; then gone+=("$path")
+            # the share shows the folder in its place, not the copy: that goes out of the share, for a later run to remove
+            elif [ -d "$from/$path" ]; then inside+=("$entry"$'\t'"$path")
+            else shows+=("$entry"$'\t'"$path"); fi
         done < <(for at in "${!TEST_SYNCED[@]}"; do [ -z "${TEST_SYNCED[$at]}" ] || printf '%s\n' "$at"; done |
             awk -v P="$secondary/$share/" -v KEY="$SYNC_RECORD_KEY" '
             FILENAME == "-" { if (index($0, P) == 1) added[$0]; next }
@@ -3037,13 +3053,13 @@ syncRecordPrune() {
         n=${#stale[@]}
         [ "$TESTMODE" != yes ] || gone=()
         # a pool not mounted, or one another pool replaced as the share's primary, holds none: never read as all deleted
-        if [ "$n" -gt 0 ] && [ "$left" -eq 0 ]; then
-            mvlogger "Warning: [$share] none of the files recorded as synchronized is left in $(qp "$from"), as on a pool not mounted or replaced: the $n copies on $secondary of its files are kept$([ "$out" = 0 ] || echo ", $out of them out of the share, in $COPIES_DIR on their disk or pool").$([ "$out" = "$n" ] || echo " If the files were deleted, delete them from the share too.")"
-            STALENOTREMOVED=$((STALENOTREMOVED + n))
-            stale=()
+        if [ $((n + ${#shows[@]})) -gt 0 ] && [ "$left" -eq 0 ]; then
+            mvlogger "Warning: [$share] none of the files recorded as synchronized is left in $(qp "$from"), as on a pool not mounted or replaced: the $((n + ${#shows[@]})) copies on $secondary of its files are kept$([ "$n" = 0 ] || echo ", $n of them out of the share, in $COPIES_DIR on their disk or pool").$([ ${#shows[@]} = 0 ] || echo " If the files were deleted, delete them from the share too.")"
+            STALENOTREMOVED=$((STALENOTREMOVED + n + ${#shows[@]}))
+            stale=() shows=()
         elif [[ ! "$REMOVESTALECOPIES" =~ ^(no|run-once)$ ]] &&
             { [ "$n" -gt "$PRUNE_MAX" ] || { [ "$n" -gt "$PRUNE_FLOOR" ] && [ $((n * 10)) -gt "$entries" ]; }; }; then
-            mvlogger "Warning: [$share] $n of the $entries files recorded as synchronized are gone from $(qp "$from") with a copy still on $secondary, more than $PRUNE_MAX or a tenth of them at once: those copies are kept. If the files were deleted or renamed, set Remove stale copies on Secondary (Mover Tuning settings) to Run once$([ "$out" != 0 ] || echo ", or delete the copies from the share")."
+            mvlogger "Warning: [$share] $n of the $entries files recorded as synchronized are gone from $(qp "$from") with a copy still on $secondary, more than $PRUNE_MAX or a tenth of them at once: those copies are kept. If the files were deleted or renamed, set Remove stale copies on Secondary (Mover Tuning settings) to Run once."
             STALENOTREMOVED=$((STALENOTREMOVED + n))
             stale=()
         fi
@@ -3063,35 +3079,11 @@ syncRecordPrune() {
             syncRecordPruneUnsave || break
             syncRecordChange "-$secondary/$share/$path" || return
         done
-        for entry in "${stale[@]}"; do
-            path=${entry#*$'\t'} entry=${entry%%$'\t'*}
-            target=$root/$path base=$root
-            ! copyOn "$secondary" "$share/$path" "$COPIES_DIR" || base=$COPY_ON/$COPIES_DIR target=$COPY_ON/$COPIES_DIR/$share/$path
+        for path in "${stale[@]}"; do
             ! softStopAsked || return 0
-            # all checked right before the removal: the file may be back on a pool, its copy changed
-            syncRecordGone "$path" "$from" "${stores[@]}"
-            case $? in
-            1) continue ;;
-            2)
-                mvlogger "Warning: kept $(qp "$target"), as its file cannot be checked: $said"
-                STALENOTREMOVED=$((STALENOTREMOVED + 1))
-                continue
-                ;;
-            esac
-            # only the sync writes in COPIES_DIR
-            [ "$base" != "$root" ] || syncRecordCopyIs "$target" "$entry" "/mnt/$secondary"
-            case $? in
-            1)
-                mvlogger "Kept $(qp "$target"), though its file is gone from $(qp "$from"): it changed since its sync or was put there after it, or a link leads to it"
-                [ "$TESTMODE" = yes ] || ! syncRecordPruneUnsave || syncRecordChange "-$secondary/$share/$path" || return
-                continue
-                ;;
-            2)
-                mvlogger "Warning: kept $(qp "$target"), as it cannot be checked: $said"
-                STALENOTREMOVED=$((STALENOTREMOVED + 1))
-                continue
-                ;;
-            esac
+            copyOn "$secondary" "$share/$path" "$COPIES_DIR" || continue
+            base=$COPY_ON/$COPIES_DIR target=$COPY_ON/$COPIES_DIR/$share/$path
+            staleGone "$target" || continue
             if [ "$REMOVESTALECOPIES" = no ]; then
                 STALEKEPT=$((STALEKEPT + 1))
                 [ "$STALEKEPT" -gt "$DIFFER_LIST_MAX" ] ||
@@ -3107,12 +3099,33 @@ syncRecordPrune() {
                 syncRecordChange "-$secondary/$share/$path" || return
                 rmdirEmpty "${target%/*}" "$base"
                 # the folders it had in the share there, which its file's removal on the pool alone leaves
-                target=${base%/*}/$share/$path
-                [ "$base" = "$root" ] || rmdirEmpty "${target%/*}" "${base%/*}/$share"
+                target=$COPY_ON/$share/$path
+                rmdirEmpty "${target%/*}" "$COPY_ON/$share"
             else
                 STALENOTREMOVED=$((STALENOTREMOVED + 1))
                 mvlogger "Warning: cannot remove $(qp "$target"), the copy of a file gone from $(qp "$from")"
             fi
+        done
+        # no run removes a file the share shows: such a copy is the share's file from now on
+        for entry in "${shows[@]}"; do
+            path=${entry#*$'\t'} entry=${entry%%$'\t'*} target=$root/$path
+            ! softStopAsked || return 0
+            staleGone "$target" || continue
+            syncRecordCopyIs "$target" "$entry" "/mnt/$secondary"
+            case $? in
+            0)
+                STALESHOWN=$((STALESHOWN + 1))
+                [ "$STALESHOWN" -gt "$DIFFER_LIST_MAX" ] ||
+                    mvlogger "$([ "$TESTMODE" = yes ] && echo "TEST MODE: Would leave" || echo Left) $(qp "$target") in the share as its file from now on: the share shows this copy since the file is gone from $(qp "$from"). If you deleted or renamed that file, delete this one too"
+                ;;
+            1) mvlogger "Kept $(qp "$target"), though its file is gone from $(qp "$from"): it changed since its sync or was put there after it, or a link leads to it" ;;
+            2)
+                mvlogger "Warning: kept $(qp "$target"), as it cannot be checked: $said"
+                STALENOTREMOVED=$((STALENOTREMOVED + 1))
+                continue
+                ;;
+            esac
+            [ "$TESTMODE" = yes ] || ! syncRecordPruneUnsave || syncRecordChange "-$secondary/$share/$path" || return
         done
         # after the removals: a file's old copy is in the way of those of a folder that took its name
         [ -n "${PRUNE_ORIGINS-}" ] || copiesLeave "$secondary" "$share" "${inside[@]}" || return 0
@@ -6094,6 +6107,11 @@ reportTotals() {
     if [ "$STALENOTREMOVED" -gt 0 ]; then
         mvlogger "$STALENOTREMOVED copies on the secondary storage of files gone from the primary storage were not removed. If Mover Tuning logs its actions, its log says why."
         noticeLine "%s copies of files gone from Primary not removed" "failure" "$STALENOTREMOVED"
+    fi
+    if [ "$STALESHOWN" -gt 0 ]; then
+        mvlogger "$STALESHOWN copies on the secondary storage of files gone from the primary storage still show in their shares, and no run removes them. If Mover Tuning logs its actions, its log names up to 100 of them a run: delete those of files you deleted or renamed."
+        [ "$TESTMODE" = yes ] || [ "$REMOVESTALECOPIES" = no ] ||
+            noticeLine "%s copies of files gone from Primary still show in their shares" "warning" "$STALESHOWN"
     fi
     # here, with the run's moves counted, for Notify's Moved only
     if [ "$OLDCOPIESLISTED" -gt 0 ]; then
