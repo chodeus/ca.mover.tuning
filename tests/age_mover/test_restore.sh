@@ -323,4 +323,61 @@ for on in yes no; do
     check "the others moved" "b.txt" "$(tree cache/sh | paste -sd' ')"
 done
 
+NAME="the share's Primary is another pool now, and the old one is back: its misplaced file does not replace the edited one"
+back synchronizeCache yes rebalanceShares yes movingThreshold 0 freeingThreshold 0
+: >/boot/config/pools/other.cfg
+mkdir -p /mnt/other/sh && echo /mnt/other >>"$T/mounts"
+printf '%s\n' 'shareUseCache="yes"' 'shareCachePool="other"' >/boot/config/shares/sh.cfg
+run_again
+edited_stays moved
+
+for due in "95 yes" "0 no"; do
+    NAME="a file not edited since, whose pool file is now an older one, at a threshold of ${due% *}%: the pool's takes its place"
+    back synchronizeCache yes movingThreshold "${due% *}" freeingThreshold "${due% *}"
+    echo older >/mnt/cache/sh/a.txt && touch -d "$OLD" /mnt/cache/sh/a.txt
+    # synchronized since that date, so that the file's own date does not have it copied
+    sed -i 's/^lastCacheSync=.*/lastCacheSync="1700000000"/;t;$a lastCacheSync="1700000000"' /boot/config/plugins/ca.mover.tuning/ca.mover.tuning.cfg
+    run_again
+    at=/mnt/disk1/sh
+    [ "${due#* }" = no ] || at=/mnt/disk1/$OUT/sh
+    content_is "$at/a.txt" older
+done
+
+NAME="the pool's file changes while its sync replaces the restored one: the next run copies it, and calls nothing edited"
+# shellcheck disable=SC2086
+back $KEEP
+rm /mnt/{disk1,cache}/sh/{b,c}.txt
+echo later >/mnt/cache/sh/a.txt
+rm -f "$T/torn"
+# shellcheck disable=SC2016 # the stand-in expands its own
+standin rsync '"$(PATH=${PATH#*:} command -v rsync)" "$@"; rc=$?; [ -e '"$T"'/torn ] || { : >'"$T"'/torn; echo more >>/mnt/cache/sh/a.txt; }; exit $rc'
+run_again
+rm "$T/bin/rsync" && hash -r
+check "the first run's copy was torn" yes "$([ -e "$T/torn" ] && echo yes)"
+run_again
+log_lacks 'edited since it was restored'
+content_is "/mnt/disk1/$OUT/sh/a.txt" later more
+
+lost "a stop right after a copy is back leaves it noted as restored" $KEEP
+out_of disk1 sh/a.txt
+# shellcheck disable=SC2016
+standin mv '"$(PATH=${PATH#*:} command -v mv)" "$@"; rc=$?; kill -TERM "$(cat /var/run/mover.pid)"; sleep 0.3; exit $rc'
+restore 143
+rm "$T/bin/mv" && hash -r
+content_is /mnt/disk1/sh/a.txt sh/a.txt
+mkdir -p /mnt/cache/sh && echo later >/mnt/cache/sh/a.txt
+echo edited >/mnt/disk1/sh/a.txt
+run_again
+content_is /mnt/disk1/sh/a.txt edited
+
+lost "a folder on a later disk alone is made on the copy's disk with its owner and mode, though the share then shows the new one"
+out_of disk1 sh/d/a.txt
+rm /mnt/user && mkdir -p /mnt/user/sh/d && chown 99:100 /mnt/user/sh/d && chmod 2770 /mnt/user/sh/d
+# as Unraid's shares do: the folder of the first disk that has it is the one shown, with that one's owner and mode
+# shellcheck disable=SC2016
+standin mkdir '[[ "${*: -1}" != /mnt/disk1/sh/d ]] || { chown 0:0 /mnt/user/sh/d; chmod 00755 /mnt/user/sh/d; }'
+restore
+rm "$T/bin/mkdir" && hash -r
+check "its owner and mode" "99:100 2770" "$(stat -c '%u:%g %a' /mnt/disk1/sh/d)"
+
 finish

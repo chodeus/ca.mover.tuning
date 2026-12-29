@@ -2435,8 +2435,7 @@ syncRecordDrop() {
     [ ! -f "$SYNC_RECORD_FLASH" ] || rm -f -- "$SYNC_RECORD_FLASH" 2>/dev/null
 }
 
-# applies the changes file ("+" and a record line, or "-" and a key; a key's last line wins) to the record, through a temporary
-# file; a RESTORED_KEY line goes with a change of its file's own key, as a sync or move of the file makes
+# applies the changes file ("+" and a record line, or "-" and a key; a key's last line wins) to the record, through a temporary file
 syncRecordMerge() {
     local changes="$SYNC_RECORD.changes" record=$SYNC_RECORD tmp whole
     [ -e "$changes" ] || return 0
@@ -2445,12 +2444,11 @@ syncRecordMerge() {
     # a last note with no newline is one a failed write (a full /tmp) cut short: it is left out
     whole=$(wc -l <"$changes") || return 1
     tmp=$(mktemp "$SYNC_RECORD.XXXXXX") || return 1
-    awk -v KEY="$SYNC_RECORD_KEY" -v RESTORED="$RESTORED_KEY" -v WHOLE="$whole" '
+    awk -v KEY="$SYNC_RECORD_KEY" -v WHOLE="$whole" '
         function key(l) { sub(KEY, "", l); return l }
         FILENAME == ARGV[1] && FNR > WHOLE { next }
         FILENAME == ARGV[1] { k = substr($0, 2); if ($0 ~ /^[+]/) { line[key(k)] = k } else line[k] = ""; next }
         { k = key($0) }
-        index(k, RESTORED) == 1 && !(k in line) && substr(k, length(RESTORED) + 1) in line { changed = 1; next }
         !(k in line) || line[k] == $0 { print; delete line[k]; next }
         { changed = 1 }
         END { for (k in line) if (line[k] != "") { print line[k]; changed = 1 }; exit changed ? 0 : 3 }' "$changes" "$record" >"$tmp"
@@ -2550,14 +2548,17 @@ syncRecordHolds() {
 }
 
 # fills processTheMoves' RECORD_LINES, each record line by its key, at the run's first lookup: a run merges its changes only
-# at its end, and stops lookups (SYNC_RECORD_OK) when it removes the record
+# at its end, and stops lookups (SYNC_RECORD_OK) when it removes the record. A file restoreCopies put back is, unchanged, still
+# the sync's copy: its line stands for the one its own key lacks
 syncRecordIndex() {
-    local line
+    local line key own
     RECORD_INDEXED=1
     while IFS= read -r line; do
         # the run's view, as the planner's (VIEW_DROPPED)
-        [[ "$line" =~ $SYNC_RECORD_KEY(.+)$ ]] && [ -z "${VIEW_DROPPED[${BASH_REMATCH[2]}]-}" ] &&
-            RECORD_LINES[${BASH_REMATCH[2]}]=$line
+        [[ "$line" =~ $SYNC_RECORD_KEY(.+)$ ]] && [ -z "${VIEW_DROPPED[${BASH_REMATCH[2]}]-}" ] || continue
+        key=${BASH_REMATCH[2]} own=${BASH_REMATCH[2]#"$RESTORED_KEY"}
+        RECORD_LINES[$key]=$line
+        [ "$own" = "$key" ] || [ -n "${RECORD_LINES[$own]-}" ] || RECORD_LINES[$own]=${line%"$key"}$own
     done 2>/dev/null <"$SYNC_RECORD"
 }
 
@@ -4082,15 +4083,38 @@ unrecordedDiffers() {
     DIFFERS=("${unrecorded[@]}")
 }
 
-# drops from DIFFERS each name but those whose place holds a file edited since restoreCopies put it there
+# whether the place of a name of the row holds a file edited since restoreCopies put it there, each in DIFFERS. A sync row whose
+# places hold restored files nobody edited is to replace them as it does its own copies, whatever the planner found recorded
 restoredEdited() {
-    local rel line edited=()
-    for rel in "${DIFFERS[@]}"; do
+    local f rel line own=""
+    DIFFERS=() GONE=0
+    [ -n "$RESTORED_ANY" ] && [ "$SYNC_RECORD_OK" = yes ] && [ "$FILETYPE" = f ] && ! towardShownPool || return 1
+    for f in "${SYNCED_FILES_ARR[@]}"; do
+        rel=${f#"$SOURCE/./"}
+        if ! is_there "$SOURCE/$rel"; then GONE=$((GONE + 1)); continue; fi
+        is_there "$DESTINATION/$rel" || continue
         [ -n "$RECORD_INDEXED" ] || syncRecordIndex
         line=${RECORD_LINES[$RESTORED_KEY${DESTINATION#/mnt/}/$rel]-}
-        [ -z "$line" ] || [[ "$line" == "$(stat -c '%s|%.9Y' -- "$DESTINATION/$rel" 2>/dev/null)|"* ]] || edited+=("$rel")
+        [ -n "$line" ] || continue
+        if [[ "$line" == "$(stat -c '%s|%.9Y' -- "$DESTINATION/$rel" 2>/dev/null)|"* ]]; then own=1
+        elif ! same_copy "$SOURCE/$rel" "$DESTINATION/$rel"; then DIFFERS+=("$rel"); fi
     done
-    DIFFERS=("${edited[@]}")
+    [ ${#DIFFERS[@]} = 0 ] || return 0
+    [ -z "$own" ] || ACTION=${ACTION/#sync unrecorded/sync}
+    return 1
+}
+
+# before the transfer of names $@ (share/path): what it puts in the place of a restored file is not that file
+restoredReplaced() {
+    local rel key
+    [ -n "$RESTORED_ANY" ] || return 0
+    [ -n "$RECORD_INDEXED" ] || syncRecordIndex
+    for rel; do
+        key=$RESTORED_KEY${DESTINATION#/mnt/}/$rel
+        [ -n "${RECORD_LINES[$key]-}" ] && ! unraidMoveLeaves "$rel" || continue
+        RECORD_LINES[$key]=""
+        [ "$TESTMODE" = yes ] || [ "$SYNC_RECORD_OK" != yes ] || syncRecordChange "-$key"
+    done
 }
 
 # drops from DIFFERS each name whose place holds a link too: a link row replaces that, never a file or folder, as a link has
@@ -4667,17 +4691,19 @@ installSweep() {
 # makes folder $1 of the share on the destination, each missing level with its source folder's owner and mode at once, as rsync
 # does, or those of the one above it when the source has none (copyBack); an owner refused (exFAT) is only logged
 installMkdir() {
-    local p="" rest=$1/ as
+    local p="" rest=$1/ as own mode
     while [ -n "$rest" ]; do
         p+=${p:+/}${rest%%/*}
         rest=${rest#*/}
         [ ! -d "$DESTINATION/$p" ] || continue
-        # before the mkdir: with copyBack's /mnt/user as SOURCE, the new folder would be its own reference
         as=$SOURCE/$p
         [ -d "$as" ] || as=$DESTINATION/${p%/*}
+        # read before the mkdir: /mnt/user, copyBack's SOURCE, can show the new folder in that one's place. chmod takes the
+        # setgid bit the new folder inherits off only for a mode of five digits
+        read -r own mode < <(stat -c '%u:%g %05a' -- "$as" 2>/dev/null)
         logged mkdir -- "$DESTINATION/$p" || return 1
-        logged chown --reference="$as" -- "$DESTINATION/$p"
-        logged chmod --reference="$as" -- "$DESTINATION/$p"
+        logged chown "$own" -- "$DESTINATION/$p"
+        logged chmod "$mode" -- "$DESTINATION/$p"
     done
     return 0
 }
@@ -5191,7 +5217,9 @@ processTheMoves() {
     local -A SENT=()
     # the sync record's lines by key, read once (syncRecordIndex)
     local -A RECORD_LINES=()
-    local RECORD_INDEXED="" HELD_LINE=""
+    local RECORD_INDEXED="" HELD_LINE="" RESTORED_ANY=""
+    # most records name no restored file: their runs need no index for them
+    [ "$SYNC_RECORD_OK" != yes ] || ! grep -qF "|$RESTORED_KEY" "$SYNC_RECORD" 2>/dev/null || RESTORED_ANY=1
     local -A TEST_GONE=()
     # files a test-mode move or sync would have put on its destination, for a later row
     local -A TEST_THERE=()
@@ -5310,8 +5338,15 @@ processTheMoves() {
             else
                 SYNCED_FILES_ARR=("$SOURCE/./$FILEPATH")
             fi
+            # the array's length is exact, unlike parsing the string
+            NBFILES=${#SYNCED_FILES_ARR[@]}
+            # a file edited in its share after a restore, while its pool was away, is not that pool's to replace
+            if restoredEdited; then
+                notReplacing ", edited since it was restored"
+                continue
+            fi
             if ! copiesBack; then
-                not_moved "${#SYNCED_FILES_ARR[@]}"
+                not_moved "$NBFILES"
                 continue
             fi
             # an unrecorded sync replaces nothing: a file that arrives at a name while rsync copies is kept (putBackKept); a
@@ -5327,8 +5362,6 @@ processTheMoves() {
             qpAll SYNCED_FILES "${SYNCED_FILES_ARR[@]}"
             GUI_CURRENT_FILE="$SOURCE/$FILEPATH"
 
-            # Check if list is complete (array length is exact, unlike parsing the string)
-            NBFILES=${#SYNCED_FILES_ARR[@]}
             # held by syncRecordUnsave
             if [ "$moves_held" = 1 ] && [[ "$ACTION" == move* ]]; then
                 not_moved "$NBFILES"
@@ -5382,11 +5415,6 @@ processTheMoves() {
                     INUSEFILES=$((INUSEFILES + NBFILES))
                 fi
                 moveLeftHoldsMark
-                continue
-            fi
-            # a file edited in its share after a restore, while the pool was away, is not the pool's to replace
-            if [[ "$ACTION" == *" from primary" ]] && [ "$SYNC_RECORD_OK" = yes ] && differentTargets && restoredEdited && [ ${#DIFFERS[@]} -gt 0 ]; then
-                notReplacing ", edited since it was restored"
                 continue
             fi
             # synced for want of a recorded copy: something else at a name's place or on its way is not the
@@ -5458,6 +5486,7 @@ processTheMoves() {
             rc=0
             MOVE_OUT=""
             DIFFERS=()
+            restoredReplaced "${present[@]#"$SOURCE/./"}"
             [[ "$ACTION" != "move "* ]] || syncRecordMoving "${present[@]#"$SOURCE/./"}"
             # Check if action and move files tool is unraid move
             if byUnraidMove; then
@@ -6265,10 +6294,16 @@ mayGoBack() {
     [ -z "$why" ]
 }
 
+# notes file $1 as the one restoreCopies puts back at key $2
+restoredNote() {
+    local line
+    [ "$SYNC_RECORD_OK" = yes ] && line=$(stat -c '%s|%.9Y|%.9Z' -- "$1" 2>/dev/null) && syncRecordChange "+$line|$RESTORED_KEY$2"
+}
+
 # puts each synchronized copy out of the shares whose file its share does not show, as after a pool is lost, back into the share
 # on its own disk or pool: never over anything, and the newest of two copies of a file. Exits 1 when some could not go back
 restoreCopies() {
-    local list entry rel at why line unread="" stopped="" stuck desc flag=success FILETYPE=f FILESIZE=0
+    local list entry rel at key why unread="" stopped="" stuck desc flag=success FILETYPE=f FILESIZE=0
     local -A FOLDER_AT=() FOLDER_KEEP=() FOLDER_LAST=() seen=()
     local -a FOLDER_PENDING=() entries=() COPY_TOPS
     takeRun
@@ -6302,14 +6337,18 @@ restoreCopies() {
         seen[$rel]=1
         if ! mayGoBack "$rel"; then copyNotBack "$rel"; continue; fi
         if [ "$TESTMODE" != yes ]; then
+            key=${COPY_ON#/mnt/}/$rel
+            [[ ! "$key" =~ ^disk[0-9]+/ ]] || key=user0/$rel
             folderDatesBefore "$COPY_ON/$rel"
-            copyBack "$rel" /mnt/user || continue
+            # first, for a stop right after it is back; again then, as a copy to another file system is a new file
+            restoredNote "$at" "$key"
+            if ! copyBack "$rel" /mnt/user; then
+                [ "$SYNC_RECORD_OK" != yes ] || syncRecordChange "-$RESTORED_KEY$key"
+                continue
+            fi
+            restoredNote "$COPY_ON/$rel" "$key" && syncRecordChange "-$key"
             folderDatesAfter
             rmdirEmpty "${at%/*}" "$COPY_ON/$COPIES_DIR"
-            entry=${COPY_ON#/mnt/}
-            [[ ! "$entry" =~ ^disk[0-9]+$ ]] || entry=user0
-            [ "$SYNC_RECORD_OK" != yes ] || ! line=$(stat -c '%s|%.9Y|%.9Z' -- "$COPY_ON/$rel" 2>/dev/null) ||
-                syncRecordChange "-$entry/$rel"$'\n'"+$line|$RESTORED_KEY$entry/$rel"
         fi
         MOVEDFILES=$((MOVEDFILES + 1))
         [ "$MOVEDFILES" -gt "$DIFFER_LIST_MAX" ] ||
