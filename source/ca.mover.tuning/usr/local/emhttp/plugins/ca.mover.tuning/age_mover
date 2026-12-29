@@ -2850,7 +2850,7 @@ copiesStayed() {
             mvlogger "Warning: the synchronized copy $(qp "${stay#*$'\n'}") stays in the share, which shows it once its file is deleted, moved or renamed (${stay%%$'\n'*}). The log names one such copy a disk or pool."
     done
     COPIES_STAY=()
-    [ "$BACKFAILED" -le "$DIFFER_LIST_MAX" ] || mvlogger "Also not put back: $((BACKFAILED - DIFFER_LIST_MAX)) more copies, not listed"
+    ((BACKFAILED <= DIFFER_LIST_MAX)) || mvlogger "Also not put back: $((BACKFAILED - DIFFER_LIST_MAX)) more copies, not listed"
     BACKFAILED=0
 }
 
