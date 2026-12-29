@@ -2763,12 +2763,12 @@ copyDrop() {
 }
 
 # at the end of a row: its copies go out of the share, after a move only that of a file still on the primary; the copy of
-# a moved file goes
+# a moved file goes, unless it is that of the primary's own file at that name
 copiesOut() {
     local rel
     for rel in "${!COPIES_OUT[@]}"; do
         if [[ "$ACTION" == "move "* ]] && ! is_there "$SOURCE/$rel"; then
-            ! is_there "$DESTINATION/$rel" || copyDrop "$rel"
+            ! is_there "$DESTINATION/$rel" || is_there "/mnt/$PRIMARYSTORAGENAME/$rel" || copyDrop "$rel"
         elif [[ "$ACTION" == *" from primary" ]]; then
             copyOut "$rel"
         fi
@@ -5664,8 +5664,10 @@ runExit() {
         runOnceReset
         [ -z "$TOTALS_DUE" ] || runNotice "$(translate_text "Mover Tuning stopped before the end of its run.")"
         # the file in hand ends first, however large; the after script waits for another run started since that stop, too
-        while liveNames -p "${hand[*]}" 2>/dev/null | grep -qxE 'move|rsync' || { [ -n "$AFTER_DUE" ] && otherMoves; }; do sleep 1; done
-        copiesOut
+        while liveNames -p "${hand[*]}" 2>/dev/null | grep -qxE 'move|rsync'; do sleep 1; done
+        # another run may have moved the file: the copy in the share is then its only one
+        otherMoves || copiesOut
+        while [ -n "$AFTER_DUE" ] && otherMoves; do sleep 1; done
         runAfterScript
     )
     TURBO_WAS="" RUN_ONCE_DUE="" TOTALS_DUE="" AFTER_DUE=""

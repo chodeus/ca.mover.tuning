@@ -200,6 +200,16 @@ for stays in no yes; do
     fi
 done
 
+out "a file moved from another pool leaves the copy of the primary's own file at its name"
+copied sh/a.txt
+mkdir -p /mnt/other/sh && printf 'older\n' >/mnt/other/sh/a.txt
+row 'move unattended to secondary' f sh/a.txt | list
+SYNC_RECORD_OK=yes
+run_moves
+gone /mnt/other/sh/a.txt
+content_is /mnt/user0/sh/a.txt older
+content_is "/mnt/disk1/$OUT/sh/a.txt" x
+
 out "the names of a hardlink group stay one file out of the share"
 mk cache sh/a.txt
 ln /mnt/cache/sh/a.txt /mnt/cache/sh/b.txt
@@ -235,6 +245,23 @@ for who in run plugin; do
     copies_are sh sh/a.txt
     recorded user0/sh/a.txt
 done
+
+out "a stopped run whose after script waits for another mover leaves the share to it"
+copied sh/a.txt
+printf 'newer\n' >/mnt/cache/sh/a.txt
+row 'sync from primary' f sh/a.txt | list
+SYNC_RECORD_OK=yes AFTER_DUE=$T/after.sh
+printf '#!/bin/bash\necho ran >"%s"\n' "$T/after.ran" >"$T/after.sh" && chmod 755 "$T/after.sh"
+force_turbo() { trap runExit EXIT; }
+# the other mover has moved the file by the time it ends: the one in the share is its only one
+after_first_rsync "(exec -a with_scripts sleep 2) </dev/null >/dev/null 2>&1 & echo \$! >'$T/scripts.pid'; rm /mnt/cache/sh/a.txt; $(stop_hook run)"
+run_moves 'processTheMoves did not return'
+. "$T/funcs.sh"
+content_is "$T/after.ran" ran
+share_is a.txt
+content_is /mnt/user0/sh/a.txt newer
+rm -f "$T/after.sh" "$T/after.ran" "$T/scripts.pid"
+AFTER_DUE=""
 
 for why in link dataset; do
     out "copies that cannot go out stay in the share, and the log says so once: $why"
