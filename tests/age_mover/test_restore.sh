@@ -413,4 +413,6 @@ restore
 rm "$T/bin/mkdir" && hash -r
 check "its owner and mode" "99:100 2770" "$(stat -c '%u:%g %a' /mnt/disk1/sh/d)"
 
+rm -rf "${ROOTS[@]}" /mnt/user /boot/config /boot/ca.mover.tuning /var/local/emhttp /usr/local/emhttp/state /etc/unraid-version \
+    "${SYNC_RECORD%/*}"
 finish
