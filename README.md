@@ -130,7 +130,7 @@ These copies are kept too:
 - a copy whose file is still on another mounted pool, or on the array when Secondary is a pool;
 - a copy whose file cannot be checked, as on a failing pool, until a later run can check it;
 - every copy of a share none of whose synchronized files is left on Primary, as when another pool replaced its Primary;
-- every copy of a share when more than 100 of its synchronized files, or more than 10 and over a tenth of them, are gone at once with their copy still on Secondary;
+- every copy of a share when more than 100 of its synchronized files, or more than 10 and over a tenth of them, are gone at once with their copy still in `.mover_tuning_copies`;
 - every copy of a share whose Synchronize is turned off, until it is turned on again; nothing is logged for these.
 
 For the second, third and fourth, the log and a notice say so. For the fourth, setting **Remove stale copies on Secondary** to **Run once** removes them. While a pool or the array a share uses is not mounted, or its folder on Primary is missing, no copy of that share is removed.
