@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC2034 # the settings set here are read by age_mover's functions, sourced from funcs.sh
 # Sourced by the tests of the synchronized copies out of their share, after lib.sh and record_lib.sh
 OUT=$COPIES_DIR
 

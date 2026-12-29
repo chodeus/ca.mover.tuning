@@ -2777,7 +2777,10 @@ shareKeeps() {
 # does not show $1. False when $1 stays, with the reason in the caller's why
 copyMove() {
     local id dev links bytes free unit
-    id=$(stat -c '%d:%i|%s|%.9Y %h' -- "$1" 2>&1) && dev=$(stat -c %d -- "${2%/*}" 2>&1) || { why=${dev:-$id}; return 1; }
+    if ! id=$(stat -c '%d:%i|%s|%.9Y %h' -- "$1" 2>&1) || ! dev=$(stat -c %d -- "${2%/*}" 2>&1); then
+        why=${dev:-$id}
+        return 1
+    fi
     if [ "${id%%:*}" = "$dev" ]; then
         why=$(mv "${3}T" -- "$1" "$2" 2>&1) && ! is_there "$1"
         return
