@@ -83,7 +83,7 @@ echo $! >"$PIDF"
 stopping
 keys "the record's copy on the flash drive" "$FLASH" user0/sh/a.txt
 check 'the pid file still names the run' "$!" "$(cat "$PIDF" 2>&1)"
-syslog_is 'Mover Tuning: the sync record was not copied to the flash drive at the array stop, as a run is in progress: after a restart, the files synchronized since its last copy there and missing from it are checked again'
+syslog_is 'Mover Tuning: the sync record was not copied to the flash drive at the array stop, as a run is in progress: after a restart, the record goes back to its last copy there, if there is one'
 stop_bg $!
 
 at_stop "a run in progress that dropped a line, as of a file it moved: the record's copy on the flash drive goes, and the syslog says so"
@@ -160,7 +160,7 @@ at_stop 'a copy the flash drive cannot take: the syslog has the warning, with lo
 in_ram user0/sh/a.txt
 : >"${FLASH%/*}"
 stopping
-syslog_is "Warning: cannot copy the sync record to \"$FLASH\": a later run tries again; a restart before then brings the record back as it was at its last copy there"
+syslog_is "Warning: cannot copy the sync record to \"$FLASH\": a later run tries again; after a restart before then, the record goes back to its last copy there, if there is one"
 
 at_stop 'a copy written whose date the record cannot then take: the copy holds the record, and the syslog says nothing of a read'
 in_ram user0/sh/a.txt user0/sh/b.txt

@@ -894,7 +894,7 @@ row 'move from primary' f sh/m.txt | list
 prune
 array_is sh sh/m.txt
 check "no record" no "$([ -e "$SYNC_RECORD" ] && echo yes || echo no)"
-log_has "Warning: the sync record \"$SYNC_RECORD\" cannot note this run's moves: it is removed, and the next run starts as after a restart"
+log_has "Warning: the sync record \"$SYNC_RECORD\" cannot note this run's moves: it is removed, and the next run starts it anew"
 : | list
 prune
 array_is sh sh/m.txt

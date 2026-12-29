@@ -938,7 +938,7 @@ mk cache sh/n.txt
 : >"${SYNC_RECORD_FLASH%/*}"
 plan sh/n.txt
 run_moves
-log_has "Warning: cannot copy the sync record to \"$SYNC_RECORD_FLASH\": a later run tries again; a restart before then brings the record back as it was at its last copy there"
+log_has "Warning: cannot copy the sync record to \"$SYNC_RECORD_FLASH\": a later run tries again; after a restart before then, the record goes back to its last copy there, if there is one"
 recorded user0/sh/n.txt
 rm "${SYNC_RECORD_FLASH%/*}"
 fresh synchronizeCache yes
@@ -952,7 +952,7 @@ on_flash
 mkdir "$SYNC_RECORD_FLASH"
 plan sh/n.txt
 run_moves
-log_has "Warning: cannot copy the sync record to \"$SYNC_RECORD_FLASH\": a later run tries again; a restart before then brings the record back as it was at its last copy there"
+log_has "Warning: cannot copy the sync record to \"$SYNC_RECORD_FLASH\": a later run tries again; after a restart before then, the record goes back to its last copy there, if there is one"
 check "nothing written into it" "" "$(ls -A "$SYNC_RECORD_FLASH")"
 check "no temporary copy left" no "$([ -e "$SYNC_RECORD_FLASH.tmp" ] && echo yes || echo no)"
 recorded user0/sh/n.txt
@@ -1060,7 +1060,7 @@ check "no copy on the flash drive" no "$([ -e "$SYNC_RECORD_FLASH" ] && echo yes
 array_is sh sh/n.txt
 cache_is sh
 check "no record" no "$([ -e "$SYNC_RECORD" ] && echo yes || echo no)"
-log_has "Warning: the sync record \"$SYNC_RECORD\" cannot note this run's moves: it is removed, and the next run starts as after a restart"
+log_has "Warning: the sync record \"$SYNC_RECORD\" cannot note this run's moves: it is removed, and the next run starts it anew"
 
 begin "a run that could not read the record keeps it when it moves no file" synchronizeCache yes
 mk cache sh/s.txt
@@ -1156,7 +1156,7 @@ SYNC_RECORD_OK=yes
 run_moves
 array_is sh sh/m.txt
 check "no record" no "$([ -e "$SYNC_RECORD" ] && echo yes || echo no)"
-log_has "Warning: the sync record \"$SYNC_RECORD\" cannot note this run's moves: it is removed, and the next run starts as after a restart"
+log_has "Warning: the sync record \"$SYNC_RECORD\" cannot note this run's moves: it is removed, and the next run starts it anew"
 
 begin "a move takes its keys out of the record before its transfer" synchronizeCache yes
 mk cache sh/m.txt

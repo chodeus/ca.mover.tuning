@@ -2485,7 +2485,7 @@ syncRecordSave() {
         return
     fi
     rm -f -- "$tmp"
-    mvlogger "Warning: cannot copy the sync record to $(qp "$SYNC_RECORD_FLASH"): a later run tries again; a restart before then brings the record back as it was at its last copy there"
+    mvlogger "Warning: cannot copy the sync record to $(qp "$SYNC_RECORD_FLASH"): a later run tries again; after a restart before then, the record goes back to its last copy there, if there is one"
 }
 
 # removes the record's copy on the flash drive, which holds lines the record dropped
@@ -2653,7 +2653,7 @@ syncRecordForget() {
     syncRecordDrop
     syncRecordRemove
     case $? in
-    0) mvlogger "Warning: the sync record $(qp "$SYNC_RECORD") cannot note this run's moves: it is removed, and the next run starts as after a restart" ;;
+    0) mvlogger "Warning: the sync record $(qp "$SYNC_RECORD") cannot note this run's moves: it is removed, and the next run starts it anew" ;;
     1)
         RECORD_STUCK=1
         mvlogger "Warning: cannot remove the sync record $(qp "$SYNC_RECORD") or its changes $(qp "$SYNC_RECORD.changes"), which cannot note this run's moves: delete them before the next run"
@@ -2682,7 +2682,7 @@ saveRecord() {
             logger -t move -- "Mover Tuning: the run in progress at the array stop dropped lines from the sync record, as of files it moved, so the record's copy on the flash drive was removed: after a restart, a run starts the record anew"
             exit 0
         fi
-        logger -t move -- "Mover Tuning: the sync record was not copied to the flash drive at the array stop, as a run is in progress: after a restart, the files synchronized since its last copy there and missing from it are checked again"
+        logger -t move -- "Mover Tuning: the sync record was not copied to the flash drive at the array stop, as a run is in progress: after a restart, the record goes back to its last copy there, if there is one"
         exit 0
     fi
     if ! syncRecordRead; then
