@@ -2463,7 +2463,8 @@ syncRecordNote() {
         [ "$2" = 0 ] || return 0
         if [ "$TESTMODE" = yes ]; then TEST_SYNCED[$key]=1 VIEW_DROPPED[$key]=""; return 0; fi
         # a copy another writer changed since the arrival check is not the sync's: left out, so a later run checks it
-        syncRecordCopyNote "$1" "$(stat -c '%s|%Y' "$SOURCE/$1" 2>/dev/null)"
+        # the copy of a file gone as it was copied is the sync's too, for a later run to remove
+        syncRecordCopyNote "$1" "$(stat -c '%s|%Y' "$SOURCE/$1" 2>/dev/null || stat -c '%s|%Y' "$DESTINATION/$1" 2>/dev/null)"
         ;;
     esac
 }
@@ -2726,13 +2727,13 @@ linkAbove() {
     return 1
 }
 
-# sets COPY_ON to the storage with name $2 (share/path), in its folder $3 when given, on secondary storage $1: that one, or
-# for the array the first disk with it, which the share shows; false when there is none
+# sets COPY_ON to the storage with a file at name $2 (share/path), in its folder $3 when given, on secondary storage $1: that
+# one, or for the array the first disk with it, which the share shows; false when there is none
 copyOn() {
     copyStores "$1"
     for COPY_ON in "${COPY_STORES[@]}"; do
         # the copy of a link that became a folder leads anywhere: a file through it is no copy
-        ! is_there "$COPY_ON/${3:+$3/}$2" || linkAbove "$COPY_ON${3:+/$3}" "$2" || return 0
+        ! is_file "$COPY_ON/${3:+$3/}$2" || linkAbove "$COPY_ON${3:+/$3}" "$2" || return 0
     done
     COPY_ON=""
     return 1
@@ -2743,6 +2744,9 @@ copiesReady() {
     [ ! -L "$1" ] || { echo "$(qp "$1") is a link"; return 1; }
     { [ -d "$1" ] || mkdir -m 700 -- "$1"; } && chown 0:0 -- "$1" && chmod 700 -- "$1"
 }
+
+# removes the folder in the place of copy $1 when no copy is left in it
+copyRoom() { [ -L "$1" ] || [ ! -d "$1" ] || find "$1" -type d -empty -delete; }
 
 # takes the copy of name $1 (share/path) out of the share, to COPIES_DIR on its own disk or pool; one that cannot go stays, in
 # COPIES_STAY
@@ -2759,7 +2763,7 @@ copyOut() {
         why="the share is a file system of its own there"
     elif linkAbove "$top" "$1"; then
         why="the copy of a link is in the place of its folder in $(qp "$top")"
-    elif why=$(mkdir -p -- "$top/${1%/*}" 2>&1 && mv -fT -- "$at" "$top/$1" 2>&1); then
+    elif why=$({ mkdir -p -- "$top/${1%/*}" && copyRoom "$top/$1" && mv -fT -- "$at" "$top/$1"; } 2>&1); then
         folderDatesNoteAt "$COPY_ON" "$1"
         copyDrop "$1" "$COPY_ON"
         return
@@ -2772,7 +2776,7 @@ copiesStayed() {
     local stay
     for stay in "${COPIES_STAY[@]}"; do
         ! is_there "${stay#*$'\n'}" ||
-            mvlogger "Warning: the synchronized copy $(qp "${stay#*$'\n'}") stays in the share, which shows it once its file is deleted, moved or renamed, until a later run removes it (${stay%%$'\n'*}). The log names one such copy a disk or pool."
+            mvlogger "Warning: the synchronized copy $(qp "${stay#*$'\n'}") stays in the share, which shows it once its file is deleted, moved or renamed (${stay%%$'\n'*}). The log names one such copy a disk or pool."
     done
     COPIES_STAY=()
 }
@@ -2840,17 +2844,25 @@ copyBack() {
 # keeps them, and copiesOut takes them out again; those of a symbolic link stay out. False when one cannot go back
 copiesBack() {
     local f rel key line others=""
+    local -A on=()
     [ "$TESTMODE" != yes ] && [ "$FILETYPE" = f ] && [[ "$ACTION" == *" from primary" || "$ACTION" == *" to secondary" ]] || return 0
     for f in "${SYNCED_FILES_ARR[@]}"; do
         rel=${f#"$SOURCE/./"}
         if ! copyOn "${DESTINATION#/mnt/}" "$rel" "$COPIES_DIR"; then
             [ "$ACTION" != "sync unrecorded from primary" ] || ! is_there "$DESTINATION/$rel" || others=1
-            continue
+        elif [[ "$ACTION" != *" to secondary" ]] && { is_there "$DESTINATION/$rel" || placeHeld "$rel"; }; then
+            others=1
+        else
+            on[$rel]=$COPY_ON
         fi
-        if [[ "$ACTION" != *" to secondary" ]] && { is_there "$DESTINATION/$rel" || placeHeld "$rel"; }; then others=1; continue; fi
+    done
+    # what is in the place of a copy that is out of the share is not the sync's to replace: none of the row's goes back
+    if [ -n "$others" ] && [[ "$ACTION" == "sync "* ]]; then ACTION=${ACTION/#sync from/sync unrecorded from}; return 0; fi
+    for rel in "${!on[@]}"; do
         is_there "$SOURCE/$rel" || continue
         COPIES_OUT[$rel]=1
         ! rowIsLink && [[ "$ACTION" != *" to secondary" ]] || continue
+        COPY_ON=${on[$rel]}
         copyBack "$rel" "$SOURCE" || return 1
         [ "$SYNC_RECORD_OK" = yes ] || continue
         # the sync's own copy, also when the record lost its line, as after a power cut: the row may replace it
@@ -2858,9 +2870,7 @@ copiesBack() {
         key=${DESTINATION#/mnt/}/$rel
         line=$(stat -c '%s|%.9Y|%.9Z' -- "$DESTINATION/$rel" 2>/dev/null) && RECORD_LINES[$key]="$line|$key"
     done
-    # what is in the place of a copy that is out of the share is not the sync's to replace
-    if [ -n "$others" ]; then ACTION=${ACTION/#sync from/sync unrecorded from}
-    elif [ ${#COPIES_OUT[@]} -gt 0 ]; then ACTION=${ACTION/#sync unrecorded/sync}; fi
+    [ ${#COPIES_OUT[@]} -eq 0 ] || ACTION=${ACTION/#sync unrecorded/sync}
 }
 
 # before the prune's first change: the record's copy on the flash drive goes, as a restart would bring back a key dropped
@@ -3765,14 +3775,15 @@ warnMinimumFreeSpace() {
         mvlogger "Warning: [$share] Minimum free space ($shown) is below the largest file to move ($(page_size "$largest")) and $disk has $(page_size "$free") free for $(page_size "$planned"): a file that does not fit fails with \"No space left on device\". Set Minimum free space to at least $(page_size "$largest" up)."
     done < <({
         awk -F'|' 'NR > 1 && $13 == "/mnt/user0" && $14 == "f" && $11 ~ /^(move|sync) / && $11 != "sync unrecorded from primary" { print $2 "|" $5 }' "$MOVER_ACTIONLIST"
-        # a sync for want of a recorded copy sends nothing where a copy is already there: it is kept or left
+        # a sync for want of a recorded copy sends nothing where a copy is already there, which is kept or left, or where one
+        # out of the share is as the file
         awk -F'|' 'NR > 1 && $13 == "/mnt/user0" && $14 == "f" && $11 == "sync unrecorded from primary" {
             p = $15; for (i = 16; i <= NF; i++) p = p "|" $i
             # the / after the name keeps a tab that ends it, which read strips from its last field
-            print $2 "\t" $5 "\t" $13 "/" p "/"
-        }' "$MOVER_ACTIONLIST" | while IFS=$'\t' read -r share size to; do
-            to=${to%/}
-            is_there "$to" || copyOn user0 "${to#/mnt/user0/}" "$COPIES_DIR" || printf '%s|%s\n' "$share" "$size"
+            print $2 "\t" $5 "\t" $12 "\t" p "/"
+        }' "$MOVER_ACTIONLIST" | while IFS=$'\t' read -r share size from path; do
+            path=${path%/}
+            is_there "/mnt/user0/$path" || { copyOn user0 "$path" "$COPIES_DIR" && same_copy "$from/$path" "$COPY_ON/$COPIES_DIR/$path"; } || printf '%s|%s\n' "$share" "$size"
         done
     } | awk -F'|' '{ n = $2 + 0; if (!($1 in max) || n > max[$1]) max[$1] = n; sum[$1] += n } END { for (s in max) print s "|" max[s] "|" sum[s] }')
 }
@@ -5358,6 +5369,7 @@ processTheMoves() {
                     # a synced file counts only when the copy matches: rsync --archive keeps size and mtime
                     elif [[ "$ACTION" =~ "sync" && "$FILETYPE" = "f" ]] && ! same_copy "$SOURCE/$rel" "$DESTINATION/$rel"; then
                         reason="Copy does not match the source"
+                        is_there "$SOURCE/$rel" || syncRecordNote "$rel" 0
                     # rsync leaves a moved folder's source behind, so only a file must be gone
                     elif [[ "$ACTION" =~ "move" && "$FILETYPE" = "f" ]] && is_there "$SOURCE/$rel"; then
                         reason="Still on the source after the move"
